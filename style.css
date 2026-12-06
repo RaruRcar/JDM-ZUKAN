@@ -344,3 +344,103 @@ button.big-button:disabled {
   font-weight: bold;
   box-shadow: inset 0 3px 0 #e63946; /* 選ばれているタブの上に赤い線 */
 }
+
+/* ===== 図鑑ページ（AIで作るデータ）===== */
+.detail-title {
+  margin-bottom: 0;
+}
+
+.section-title {
+  font-size: 16px;
+  margin: 24px 0 8px;
+  padding-left: 8px;
+  border-left: 4px solid #e63946; /* 見出しの左に赤い線 */
+}
+
+.spec-area {
+  margin-top: 12px;
+}
+
+/* 「AIが作った下書きです」の注意書き */
+.ai-notice {
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #2b2614;
+  border: 1px solid #8a7a2e;
+  color: #e9d98a;
+  margin-bottom: 12px;
+}
+
+/* ひとことで */
+.summary-card {
+  font-size: 16px;
+  line-height: 1.7;
+  padding: 12px;
+  border-radius: 12px;
+  background: #1b1f25;
+}
+
+/* 特徴のリスト */
+.highlight-list {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.8;
+}
+
+/* 5角形のグラフ */
+.radar {
+  display: block;
+  width: 100%;
+  max-width: 340px;
+  margin: 0 auto;
+}
+
+/* 数字の表：左に項目名と説明、右に数値 */
+.spec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.spec-table th,
+.spec-table td {
+  padding: 10px 4px;
+  border-bottom: 1px solid #2a2f36;
+  vertical-align: top;
+}
+
+.spec-table th {
+  text-align: left;
+  font-weight: normal;
+  width: 55%;
+}
+
+.spec-table th small {
+  display: block; /* 説明は項目名の下の行に出す */
+  font-size: 11px;
+  color: #9aa4b0;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.spec-table td {
+  text-align: right;
+  font-weight: bold;
+}
+
+.spec-table td.unknown {
+  color: #6b7480; /* 「不明」は目立たない色にする */
+  font-weight: normal;
+}
+
+.group-title {
+  font-size: 13px;
+  color: #9aa4b0;
+  margin: 16px 0 4px;
+}
+
+.spec-footer {
+  margin-top: 12px;
+}

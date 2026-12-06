@@ -572,8 +572,13 @@ async function renderZukan() {
 // 1台分の詳しいページを開く関数
 function openDetail(entry) {
   detailEntryId = entry.id;
+  detailEntry = entry;
   setPhoto(document.getElementById('detail-photo'), entry.photo);
   document.getElementById('detail-title').textContent = `${entry.maker} ${entry.name}`;
+  document.getElementById('detail-sub').textContent =
+    [entry.model_code, entry.period !== '不明' ? entry.period : '', entry.years]
+      .filter(Boolean).join('／');
+  renderSpec(entry); // AIで作った図鑑データがあれば表示する
 
   const rows = [
     ['型式', entry.model_code || '—'],
@@ -689,4 +694,258 @@ renderZukan().catch((error) => showError(`図鑑を読み込めませんでし�
 // ブラウザに「このページのデータは消さないで」とお願いする（対応しているブラウザだけ）
 if (navigator.storage && navigator.storage.persist) {
   navigator.storage.persist();
+}
+
+
+// ===== 追加機能：車名から、図鑑ページのデータをAIで作る =====
+// 詳しいページの「AIで図鑑ページを作る」を押すと、中継サーバーの /spec に車名を送り、
+// 性能表・特徴・5段階の目安を作ってもらう。写真は送らない（文字だけ）。
+// 同じ車種の図鑑データがすでにあれば、AIを使わずにそれを使い回す（0円）。
+
+const SPEC_URL = new URL('spec', WORKER_URL).toString();
+
+const specButton = document.getElementById('spec-make');
+const specStatus = document.getElementById('spec-status');
+const specContent = document.getElementById('spec-content');
+let detailEntry = null; // 詳しいページで表示中の記録
+
+// 表に出す項目：[データの名前, 表の項目名, 一般の人向けの説明]
+const SPEC_GROUPS = [
+  ['基本のデータ', [
+    ['grade', '対象グレード', 'この表の数値がどのグレードのものか'],
+    ['sales_period', '販売期間', '新車で売られていた期間'],
+    ['price_new', '新車価格', '発売当時の値段'],
+    ['production', '生産台数', '作られた台数（少ないほどレア）'],
+  ]],
+  ['エンジンと走り', [
+    ['engine', 'エンジン', 'エンジンの型式と形式'],
+    ['displacement', '排気量', 'エンジンの大きさ。大きいほど力を出しやすい'],
+    ['power', '最高出力', 'エンジンのパワーの最大値'],
+    ['torque', '最大トルク', '加速の力強さ。大きいほど力強く進む'],
+    ['drive', '駆動方式', 'どのタイヤを回して走るか（FR＝後輪、FF＝前輪、4WD＝4輪）'],
+    ['transmission', '変速機', 'MT＝自分でギアを変える、AT＝自動'],
+    ['zero_to_100', '0-100km/h加速', '止まった状態から時速100kmまでの時間（短いほど速い）'],
+    ['top_speed', '最高速度', '出せる一番速いスピード'],
+    ['fuel_economy', '燃費', '1Lのガソリンで走れる距離（測り方の名前つき）'],
+  ]],
+  ['大きさと重さ', [
+    ['size', 'ボディサイズ', '全長×全幅×全高'],
+    ['weight', '車両重量', '車の重さ（軽いほど身軽に走れる）'],
+    ['seats', '乗車定員', '乗れる人数'],
+  ]],
+];
+
+// 5角形グラフの項目：[データの名前, 表示名]
+const RATING_AXES = [
+  ['speed', '速さ'],
+  ['economy', '燃費'],
+  ['ease', '運転しやすさ'],
+  ['practicality', '実用性'],
+  ['rarity', 'めずらしさ'],
+];
+
+// 「AIで図鑑ページを作る」（または「作り直す」）を押したとき
+specButton.addEventListener('click', () => makeSpec(false));
+
+async function makeSpec(forceAi) {
+  const entry = detailEntry;
+  if (!entry) return;
+
+  // 1. 同じ車種の図鑑データが、ほかの記録にすでにあれば使い回す（AIを呼ばないので0円）
+  if (!forceAi) {
+    const all = await dbGetAll();
+    const same = all.find((other) => other.id !== entry.id && other.spec && carKey(other) === carKey(entry));
+    if (same) {
+      entry.spec = { ...same.spec, reused: true };
+      await dbPut(entry);
+      specStatus.textContent = '同じ車種の図鑑データがあったので、それを使いました（AIは使っていないので0円）。';
+      renderSpec(entry);
+      return;
+    }
+  }
+
+  // 2. なければ AI に作ってもらう
+  specButton.disabled = true;
+  specButton.textContent = '作成中…（10〜20秒ほどかかります）';
+  specStatus.textContent = '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60000);
+  try {
+    const response = await fetch(SPEC_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        maker: entry.maker,
+        name: entry.name,
+        model_code: entry.model_code,
+        period: entry.period,
+        years: entry.years,
+      }),
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    }
+    entry.spec = {
+      result: data.result,
+      model: data.model,
+      usage: data.usage,
+      createdAt: new Date().toISOString(),
+    };
+    await dbPut(entry); // 作った図鑑データを記録に保存する（次からはAIを呼ばない）
+    specStatus.textContent = '';
+    renderSpec(entry);
+  } catch (error) {
+    specStatus.textContent = error.name === 'AbortError'
+      ? '時間がかかりすぎたので中止しました。もう一度試してください。'
+      : `作れませんでした：${error.message}`;
+  } finally {
+    clearTimeout(timer);
+    specButton.disabled = false;
+    specButton.textContent = 'AIで図鑑ページを作る';
+  }
+}
+
+// 車種の「見分け用の名前」を作る関数（空白や大文字小文字の違いは同じとみなす）
+function carKey(entry) {
+  const clean = (value) => String(value || '').replace(/\s/g, '').toLowerCase();
+  return [entry.maker, entry.name, entry.model_code, entry.period].map(clean).join('|');
+}
+
+// 図鑑データを画面に表示する関数
+function renderSpec(entry) {
+  specContent.innerHTML = '';
+  if (!entry.spec) {
+    // まだ作っていない：ボタンだけ見せる
+    specButton.hidden = false;
+    specContent.hidden = true;
+    specStatus.textContent = 'この車の性能や特徴を、AIがまとめます（1回1〜2円ほど）。';
+    return;
+  }
+  specButton.hidden = true;
+  specContent.hidden = false;
+  const spec = entry.spec.result;
+
+  // 注意書き（AIが作った下書きであること）
+  specContent.appendChild(makeElement('p', 'ai-notice',
+    'このページの内容はAIが作った下書きです。数値が間違っていることがあります。' +
+    '「不明」はAIが確かな情報を持っていなかった項目です。'));
+
+  // ひとことで
+  specContent.appendChild(makeElement('h3', 'section-title', 'ひとことで'));
+  specContent.appendChild(makeElement('p', 'summary-card', spec.summary));
+
+  // 5角形のグラフ
+  specContent.appendChild(makeElement('h3', 'section-title', 'この車の性格'));
+  specContent.appendChild(makeRadar(spec.ratings));
+  specContent.appendChild(makeElement('p', 'hint small',
+    '同じ時代の日本車と比べた5段階の目安（AIの評価）です。'));
+
+  // 特徴
+  if (spec.highlights && spec.highlights.length > 0) {
+    specContent.appendChild(makeElement('h3', 'section-title', 'ここがポイント'));
+    const list = makeElement('ul', 'highlight-list');
+    spec.highlights.forEach((text) => list.appendChild(makeElement('li', '', text)));
+    specContent.appendChild(list);
+  }
+
+  // 数字で見る（グループごとの表）
+  specContent.appendChild(makeElement('h3', 'section-title', '数字で見る'));
+  SPEC_GROUPS.forEach(([groupName, fields]) => {
+    specContent.appendChild(makeElement('p', 'group-title', groupName));
+    const table = makeElement('table', 'spec-table');
+    const tbody = document.createElement('tbody');
+    fields.forEach(([key, label, explain]) => {
+      const value = (spec.specs && spec.specs[key]) || '不明';
+      const tr = document.createElement('tr');
+      const th = makeElement('th', '', label);
+      th.appendChild(makeElement('small', '', explain));
+      tr.appendChild(th);
+      tr.appendChild(makeElement('td', value === '不明' ? 'unknown' : '', value));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    specContent.appendChild(table);
+  });
+
+  // 自信がない項目
+  if (spec.uncertain) {
+    specContent.appendChild(makeElement('h3', 'section-title', '確かでない点'));
+    specContent.appendChild(makeElement('p', 'hint', spec.uncertain));
+  }
+
+  // 作った日・料金と、作り直すボタン
+  const footer = makeElement('div', 'spec-footer');
+  const madeBy = entry.spec.reused ? '同じ車種のデータを使い回し（0円）' : makeUsageText(entry.spec.model, entry.spec.usage);
+  footer.appendChild(makeElement('p', 'hint small', `作成：${formatDate(entry.spec.createdAt)}／${madeBy}`));
+  const redo = makeElement('button', 'small-button', 'AIでもう一度作り直す');
+  redo.addEventListener('click', () => {
+    if (window.confirm('AIで作り直します（1〜2円ほどかかります）。よろしいですか？')) makeSpec(true);
+  });
+  footer.appendChild(redo);
+  specContent.appendChild(footer);
+}
+
+// 5角形のレーダーチャートを SVG で描く関数
+function makeRadar(ratings) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const size = 340; // 項目名が左右ではみ出さないよう、少し広めの画用紙にする
+  const center = size / 2;
+  const radius = 90;
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('class', 'radar');
+  svg.setAttribute('role', 'img');
+
+  // i番目の軸の上で、値 value（0〜5）の位置を計算する
+  // 角度は真上（-90度）から時計回りに 360÷5＝72度ずつ
+  const point = (i, value) => {
+    const angle = (-90 + i * 72) * Math.PI / 180;
+    const r = radius * value / 5;
+    return [center + r * Math.cos(angle), center + r * Math.sin(angle)];
+  };
+  const add = (tag, attrs) => {
+    const el = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+    svg.appendChild(el);
+    return el;
+  };
+
+  // 目盛りの5角形（1〜5）と軸の線
+  for (let level = 1; level <= 5; level++) {
+    const pts = RATING_AXES.map((_, i) => point(i, level).join(',')).join(' ');
+    add('polygon', { points: pts, fill: 'none', stroke: '#2f3640', 'stroke-width': 1 });
+  }
+  RATING_AXES.forEach((_, i) => {
+    const [x, y] = point(i, 5);
+    add('line', { x1: center, y1: center, x2: x, y2: y, stroke: '#2f3640', 'stroke-width': 1 });
+  });
+
+  // この車の値の5角形（1〜5の範囲に収める）
+  const values = RATING_AXES.map(([key]) => Math.max(1, Math.min(5, Number(ratings?.[key]) || 1)));
+  const shape = values.map((v, i) => point(i, v).join(',')).join(' ');
+  add('polygon', { points: shape, fill: 'rgba(230,57,70,0.35)', stroke: '#e63946', 'stroke-width': 2 });
+
+  // 項目名と数値
+  RATING_AXES.forEach(([, label], i) => {
+    const [x, y] = point(i, 6.3); // 5角形の少し外側
+    const text = add('text', {
+      x, y, fill: '#f2f2f2', 'font-size': 13, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
+    });
+    text.textContent = `${label} ${values[i]}`;
+  });
+  svg.setAttribute('aria-label', RATING_AXES.map(([, label], i) => `${label}${values[i]}`).join('、'));
+  return svg;
+}
+
+// 1件を上書き保存する（図鑑データを付け足したとき用）
+async function dbPut(entry) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).put(entry);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
