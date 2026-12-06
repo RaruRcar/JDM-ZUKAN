@@ -202,10 +202,176 @@ confirmButton.addEventListener('click', async () => {
 });
 
 // 確定ボタンの見た目を切り替える関数（確定済みなら緑色で「確定済み」と表示する）
+// あわせて「AIで判定する」ボタンを、確定済みのときだけ押せるようにする
 function setConfirmed(done) {
   blurConfirmed = done;
   confirmButton.textContent = done ? '確定済み ✓' : 'ぼかしを確定';
   confirmButton.classList.toggle('is-done', done);
+  sendButton.disabled = !done;
+  sendStatus.textContent = done
+    ? 'この写真をAIに送れます。'
+    : 'ナンバーをぼかして「ぼかしを確定」を押すと、AIに送れるようになります。';
+}
+
+
+// ===== ステップ7：AIで判定する =====
+// ぼかし済みの写真を中継サーバー（Cloudflare Workers）に送り、返ってきた候補を表示する。
+// 中継サーバーが Claude API を呼ぶ。APIキーは中継サーバーの中だけにあり、このファイルにはない。
+const WORKER_URL = 'https://jdm-zukan-ai.easymicrosoft365.workers.dev/';
+
+// 料金の目安を出すための、モデルごとの値段（100万トークンあたりのドル。[入力, 出力]）
+// 出典：Claude API の公式ドキュメント（モデル一覧）。Haiku は「〜から」の最低価格
+const PRICES = {
+  'claude-sonnet-5-5': [2, 10],
+  'claude-opus-5-5': [4, 20],
+  'claude-haiku-5-5': [0.10, 0.50],
+};
+const YEN_PER_DOLLAR = 155; // 円に直すときの仮のレート
+
+const sendButton = document.getElementById('send-ai');
+const sendStatus = document.getElementById('send-status');
+const resultEmpty = document.getElementById('result-empty');
+const resultPhoto = document.getElementById('result-photo');
+const resultNote = document.getElementById('result-note');
+const candidatesList = document.getElementById('candidates');
+const noneMatchButton = document.getElementById('none-match');
+const pickStatus = document.getElementById('pick-status');
+const resultUsage = document.getElementById('result-usage');
+
+let selectedCandidate = null; // 「これにする」で選ばれた候補。ステップ8で図鑑に保存する
+
+// 「AIで判定する」を押したとき
+sendButton.addEventListener('click', async () => {
+  if (!blurConfirmed || !currentPhoto) return; // ぼかし確定前は絶対に送らない
+
+  sendButton.disabled = true;
+  sendButton.textContent = '判定中…（10〜20秒ほどかかります）';
+  sendStatus.textContent = '';
+
+  // 60秒たっても返事がなければ中止する仕組み
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60000);
+
+  try {
+    const response = await fetch(WORKER_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: currentPhoto, // ぼかし済みの写真そのものを送る
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    }
+    showResult(data);
+    showScreen('screen-result'); // 判定結果の画面に切り替える
+  } catch (error) {
+    sendStatus.textContent = error.name === 'AbortError'
+      ? '時間がかかりすぎたので中止しました。もう一度試してください。'
+      : `判定できませんでした：${error.message}`;
+  } finally {
+    clearTimeout(timer);
+    sendButton.textContent = 'AIで判定する';
+    sendButton.disabled = !blurConfirmed;
+  }
+});
+
+// 判定結果を画面に並べる関数
+function showResult(data) {
+  const result = data.result;
+  resultEmpty.hidden = true;
+  selectedCandidate = null;
+  pickStatus.textContent = '';
+
+  // 送った写真も一緒に表示する（前の写真の一時URLは片付ける）
+  if (resultPhoto.src) URL.revokeObjectURL(resultPhoto.src);
+  resultPhoto.src = URL.createObjectURL(currentPhoto);
+  resultPhoto.hidden = false;
+
+  // 候補の一覧を作り直す
+  candidatesList.innerHTML = '';
+  const candidates = result.is_car ? result.candidates : [];
+  if (candidates.length === 0) {
+    resultNote.textContent = `車を見つけられませんでした。${result.note || ''}`;
+  } else {
+    resultNote.textContent = result.note ? `AIのメモ：${result.note}` : '';
+  }
+  candidates.forEach((candidate, index) => {
+    candidatesList.appendChild(makeCandidateCard(candidate, index));
+  });
+  noneMatchButton.hidden = candidates.length === 0;
+
+  // 使ったトークン数と料金の目安
+  resultUsage.textContent = makeUsageText(data.model, data.usage);
+}
+
+// 候補1つ分のカードを作る関数
+// AIの答えは必ず textContent で入れる（innerHTML に入れると、変な文字列が来たときに危険なため）
+function makeCandidateCard(candidate, index) {
+  const confidence = Math.max(0, Math.min(100, Number(candidate.confidence) || 0));
+  const card = makeElement('li', 'candidate');
+
+  const head = makeElement('div', 'cand-head');
+  head.appendChild(makeElement('span', '', `候補${index + 1}`));
+  head.appendChild(makeElement('span', '', `確信度 ${confidence}%`));
+  card.appendChild(head);
+
+  card.appendChild(makeElement('div', 'cand-name', `${candidate.maker} ${candidate.name}`));
+  card.appendChild(makeElement('div', 'cand-meta',
+    `型式：${candidate.model_code}／${candidate.period}／${candidate.years}`));
+
+  const bar = makeElement('div', 'conf-bar');
+  const fill = makeElement('div');
+  fill.style.width = `${confidence}%`;
+  bar.appendChild(fill);
+  card.appendChild(bar);
+
+  card.appendChild(makeElement('p', 'cand-reasons', `根拠：${candidate.reasons}`));
+  if (candidate.used_text) {
+    card.appendChild(makeElement('span', 'badge', 'エンブレムなどの文字も参考にしています'));
+  }
+
+  const pickButton = makeElement('button', 'small-button', 'これにする');
+  pickButton.addEventListener('click', () => {
+    selectedCandidate = candidate;
+    // 選んだカードだけ緑の枠にする
+    candidatesList.querySelectorAll('.candidate').forEach((item) => {
+      item.classList.toggle('is-picked', item === card);
+    });
+    pickStatus.textContent =
+      `「${candidate.name}」を選びました。図鑑への登録はステップ8で作ります。`;
+  });
+  card.appendChild(pickButton);
+  return card;
+}
+
+// 「どれも違う」を押したとき（自分で入力する機能は後で作る）
+noneMatchButton.addEventListener('click', () => {
+  selectedCandidate = null;
+  candidatesList.querySelectorAll('.candidate').forEach((item) => item.classList.remove('is-picked'));
+  pickStatus.textContent = '自分で車種を入力する機能は、後のステップで作ります。';
+});
+
+// 使ったトークン数と料金の目安の文を作る関数
+function makeUsageText(model, usage) {
+  if (!usage) return '';
+  const input = usage.input_tokens || 0;
+  const output = usage.output_tokens || 0;
+  const price = PRICES[model];
+  if (!price) return `モデル：${model}／入力 ${input}・出力 ${output} トークン`;
+  // 料金(ドル) ＝ 入力トークン数 × 入力単価 ÷ 100万 ＋ 出力トークン数 × 出力単価 ÷ 100万
+  const dollars = (input * price[0] + output * price[1]) / 1000000;
+  const yen = dollars * YEN_PER_DOLLAR;
+  return `モデル：${model}／入力 ${input}・出力 ${output} トークン` +
+    `／料金の目安 約${yen.toFixed(2)}円（1ドル${YEN_PER_DOLLAR}円で計算）`;
+}
+
+// HTMLの部品を作る小さな関数（タグ名、クラス名、中の文字）
+function makeElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
 }
 
 // 写真を描き直す関数：元絵 → 各四角にモザイク → （なぞり中なら）赤い枠

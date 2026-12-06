@@ -121,6 +121,94 @@ main {
   font-weight: bold;
 }
 
+/* ===== AIに送るボタン ===== */
+.send-area {
+  margin-top: 8px;
+}
+
+button.big-button {
+  width: 100%;
+  border: none;
+}
+
+button.big-button:disabled {
+  opacity: 0.35; /* 押せない間は薄く表示する */
+}
+
+/* ===== 判定結果 ===== */
+.result-photo {
+  display: block;
+  width: 100%;
+  border-radius: 12px;
+  margin-bottom: 8px;
+}
+
+.candidates {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+}
+
+.candidate {
+  background: #1b1f25;
+  border: 1px solid #2a2f36;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+.candidate.is-picked {
+  border: 2px solid #2a9d4b; /* 選んだ候補は緑の枠にする */
+}
+
+.cand-head {
+  display: flex;
+  justify-content: space-between; /* 左に「候補1」、右に確信度 */
+  font-size: 13px;
+  color: #9aa4b0;
+}
+
+.cand-name {
+  font-size: 18px;
+  font-weight: bold;
+  margin: 4px 0;
+}
+
+.cand-meta,
+.cand-reasons {
+  font-size: 13px;
+  color: #c9d1d9;
+  margin: 4px 0;
+  line-height: 1.5;
+}
+
+/* 確信度の横棒グラフ */
+.conf-bar {
+  height: 6px;
+  background: #2a2f36;
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 6px 0;
+}
+
+.conf-bar > div {
+  height: 100%;
+  background: #e63946;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #3a414b;
+  margin-bottom: 8px;
+}
+
+.small {
+  font-size: 12px;
+}
+
 /* 確定済みのボタンは緑色にする */
 .small-button.is-done {
   background: #2a9d4b;
