@@ -209,6 +209,110 @@ button.big-button:disabled {
   font-size: 12px;
 }
 
+/* ===== 登録フォーム ===== */
+.register-form label {
+  display: block;
+  font-size: 13px;
+  color: #9aa4b0;
+  margin-bottom: 10px;
+}
+
+.register-form input,
+.register-form select,
+.register-form textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px;
+  font-size: 16px; /* 16px未満だと、iPhoneで入力時に画面が勝手に拡大される */
+  color: #f2f2f2;
+  background: #1b1f25;
+  border: 1px solid #3a414b;
+  border-radius: 8px;
+}
+
+/* ===== 図鑑の一覧 ===== */
+.count {
+  font-size: 14px;
+  color: #9aa4b0;
+  font-weight: normal;
+}
+
+.zukan-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr; /* 2列に並べる */
+  gap: 10px;
+}
+
+.zukan-card {
+  background: #1b1f25;
+  border: 1px solid #2a2f36;
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.zukan-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3; /* 写真の枠を同じ形にそろえる */
+  object-fit: cover;
+}
+
+.zukan-card .card-text {
+  padding: 8px;
+  font-size: 12px;
+  color: #9aa4b0;
+  line-height: 1.5;
+}
+
+.zukan-card .card-name {
+  font-size: 14px;
+  font-weight: bold;
+  color: #f2f2f2;
+}
+
+/* ===== 詳しいページ ===== */
+.back-button {
+  flex: none;
+  margin-bottom: 12px;
+}
+
+.detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+
+.detail-table th,
+.detail-table td {
+  text-align: left;
+  padding: 8px 4px;
+  border-bottom: 1px solid #2a2f36;
+  vertical-align: top;
+}
+
+.detail-table th {
+  width: 35%;
+  color: #9aa4b0;
+  font-weight: normal;
+}
+
+.small-button.danger {
+  width: 100%;
+  border-color: #e63946;
+  color: #e63946;
+}
+
+/* 2つ並んだ大きいボタンの間をあける */
+.send-area .big-button + .big-button {
+  margin-top: 10px;
+}
+
 /* 確定済みのボタンは緑色にする */
 .small-button.is-done {
   background: #2a9d4b;

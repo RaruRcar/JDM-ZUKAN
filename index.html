@@ -5,13 +5,13 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JDM図鑑（試作）</title>
-  <!-- ?v=0.6 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
-  <link rel="stylesheet" href="style.css?v=0.6">
+  <!-- ?v=0.7 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <link rel="stylesheet" href="style.css?v=0.7">
 </head>
 <body>
   <header class="app-header">
     <!-- 版の番号を画面に出しておくと、スマホで最新版が開けているか一目でわかる -->
-    <h1>JDM図鑑 <small>試作版 v0.6</small></h1>
+    <h1>JDM図鑑 <small>試作版 v0.7</small></h1>
   </header>
 
   <main>
@@ -48,8 +48,10 @@
 
         <!-- ステップ7：AIに送るボタン。ぼかしを確定するまでは押せない（disabled） -->
         <div class="send-area">
-          <button id="send-ai" class="big-button" disabled>AIで判定する</button>
-          <p id="send-status" class="hint">ナンバーをぼかして「ぼかしを確定」を押すと、AIに送れるようになります。</p>
+          <!-- 知っている車は自分で入力（AIを使わないので無料）。知らない車だけAIで判定する -->
+          <button id="manual-entry" class="big-button" disabled>自分で車種を入力する</button>
+          <button id="send-ai" class="big-button is-secondary" disabled>わからない車をAIで判定する</button>
+          <p id="send-status" class="hint">ナンバーをぼかして「ぼかしを確定」を押すと、次に進めます。</p>
         </div>
       </div>
     </section>
@@ -69,9 +71,43 @@
 
     <!-- 画面3：図鑑（中身はステップ8で作る） -->
     <section id="screen-zukan" class="screen">
-      <h2>図鑑</h2>
+      <h2>図鑑 <small id="zukan-count" class="count"></small></h2>
       <p id="zukan-empty" class="hint">まだ登録された車はありません。</p>
       <ul id="zukan-list" class="zukan-list"></ul>
+      <p class="hint small">図鑑はこのスマホのブラウザの中だけに保存されます。ホーム画面に追加して使うと消えにくくなります。</p>
+    </section>
+
+    <!-- 画面4：図鑑に登録するフォーム（タブには出さず、ボタンから開く） -->
+    <section id="screen-register" class="screen">
+      <h2>図鑑に登録</h2>
+      <p id="register-method" class="hint"></p>
+      <img id="register-photo" class="result-photo" alt="登録する写真">
+      <form id="register-form" class="register-form">
+        <label>メーカー（必須）<input name="maker" required placeholder="例：マツダ"></label>
+        <label>車名（必須）<input name="name" required placeholder="例：RX-7"></label>
+        <label>型式<input name="model_code" placeholder="例：FD3S"></label>
+        <label>前期・中期・後期
+          <select name="period">
+            <option>不明</option><option>前期</option><option>中期</option><option>後期</option>
+          </select>
+        </label>
+        <label>年代<input name="years" placeholder="例：1991〜2002"></label>
+        <label>どこで見たか<input name="place" placeholder="例：大黒PA（細かい住所は書かない）"></label>
+        <label>メモ<textarea name="memo" rows="3" placeholder="例：社外ホイール、色はイノセントブルー"></textarea></label>
+        <div class="button-row">
+          <button type="button" id="register-cancel" class="small-button">やめる</button>
+          <button type="submit" class="small-button is-primary">図鑑に登録</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 画面5：図鑑の1台分の詳しいページ -->
+    <section id="screen-detail" class="screen">
+      <button id="detail-back" class="small-button back-button">← 図鑑に戻る</button>
+      <img id="detail-photo" class="result-photo" alt="登録した写真">
+      <h2 id="detail-title"></h2>
+      <table class="detail-table"><tbody id="detail-rows"></tbody></table>
+      <button id="detail-delete" class="small-button danger">この記録を削除</button>
     </section>
   </main>
 
@@ -85,6 +121,6 @@
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.6"></script>
+  <script src="app.js?v=0.7"></script>
 </body>
 </html>

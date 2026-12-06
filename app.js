@@ -208,9 +208,10 @@ function setConfirmed(done) {
   confirmButton.textContent = done ? '確定済み ✓' : 'ぼかしを確定';
   confirmButton.classList.toggle('is-done', done);
   sendButton.disabled = !done;
+  manualButton.disabled = !done;
   sendStatus.textContent = done
-    ? 'この写真をAIに送れます。'
-    : 'ナンバーをぼかして「ぼかしを確定」を押すと、AIに送れるようになります。';
+    ? '知っている車なら「自分で車種を入力する」、わからなければ「AIで判定する」を選んでください。'
+    : 'ナンバーをぼかして「ぼかしを確定」を押すと、次に進めます。';
 }
 
 
@@ -271,7 +272,7 @@ sendButton.addEventListener('click', async () => {
       : `判定できませんでした：${error.message}`;
   } finally {
     clearTimeout(timer);
-    sendButton.textContent = 'AIで判定する';
+    sendButton.textContent = 'わからない車をAIで判定する';
     sendButton.disabled = !blurConfirmed;
   }
 });
@@ -334,22 +335,17 @@ function makeCandidateCard(candidate, index) {
   const pickButton = makeElement('button', 'small-button', 'これにする');
   pickButton.addEventListener('click', () => {
     selectedCandidate = candidate;
-    // 選んだカードだけ緑の枠にする
-    candidatesList.querySelectorAll('.candidate').forEach((item) => {
-      item.classList.toggle('is-picked', item === card);
-    });
-    pickStatus.textContent =
-      `「${candidate.name}」を選びました。図鑑への登録はステップ8で作ります。`;
+    // 選んだ候補の内容を入れた状態で、登録フォームを開く（中身は自分で直せる）
+    openRegisterForm('ai', candidate);
   });
   card.appendChild(pickButton);
   return card;
 }
 
-// 「どれも違う」を押したとき（自分で入力する機能は後で作る）
+// 「どれも違う」を押したとき：空の登録フォームを開いて、自分で入力してもらう
 noneMatchButton.addEventListener('click', () => {
   selectedCandidate = null;
-  candidatesList.querySelectorAll('.candidate').forEach((item) => item.classList.remove('is-picked'));
-  pickStatus.textContent = '自分で車種を入力する機能は、後のステップで作ります。';
+  openRegisterForm('manual', null);
 });
 
 // 使ったトークン数と料金の目安の文を作る関数
@@ -450,4 +446,247 @@ function canvasToBlob(canvas, type, quality) {
 // バイト数を「○○KB」の表記にする関数
 function formatKB(bytes) {
   return `${Math.round(bytes / 1024)}KB`;
+}
+
+
+// ===== ステップ8：図鑑に保存する =====
+// 登録の入口は2つ：
+//   ・自分で車種を入力する（AIを使わないので無料。知っている車はこちら）
+//   ・AIの候補から「これにする」を選ぶ（中身はフォームで直せる）
+// 保存先は IndexedDB（ブラウザの中にある、写真も保存できるデータベース）。
+
+const DB_NAME = 'jdm-zukan';
+const STORE_NAME = 'entries';
+
+const manualButton = document.getElementById('manual-entry');
+const registerForm = document.getElementById('register-form');
+const registerPhoto = document.getElementById('register-photo');
+const registerMethod = document.getElementById('register-method');
+const zukanList = document.getElementById('zukan-list');
+const zukanEmpty = document.getElementById('zukan-empty');
+const zukanCount = document.getElementById('zukan-count');
+
+let registerSource = 'manual'; // 'manual'（自分で入力）か 'ai'（AIの候補から）
+let registerCandidate = null;  // AIの候補から来たときの、その候補
+let detailEntryId = null;      // 詳しいページで表示中の記録の番号
+let shownUrls = [];            // 一覧の写真用に作った一時URL（作り直すときに片付ける）
+
+// フォームの入力欄を名前で取り出す関数
+// （registerForm.name と書くと、入力欄ではなくフォーム自身の名前が返ってしまうため、この方法を使う）
+function field(fieldName) {
+  return registerForm.elements.namedItem(fieldName);
+}
+
+// 「自分で車種を入力する」を押したとき
+manualButton.addEventListener('click', () => {
+  if (!blurConfirmed || !currentPhoto) return;
+  openRegisterForm('manual', null);
+});
+
+// 登録フォームを開く関数。AIの候補から来たときは、その内容を最初から入れておく
+function openRegisterForm(source, candidate) {
+  registerSource = source;
+  registerCandidate = candidate;
+  registerForm.reset();
+  if (candidate) {
+    field('maker').value = candidate.maker || '';
+    field('name').value = candidate.name || '';
+    field('model_code').value = candidate.model_code === '不明' ? '' : (candidate.model_code || '');
+    field('period').value = candidate.period || '不明';
+    field('years').value = candidate.years === '不明' ? '' : (candidate.years || '');
+  }
+  registerMethod.textContent = source === 'ai'
+    ? 'AIの候補を入れてあります。違うところは直してから登録してください。'
+    : '車種を入力してください。メーカーと車名だけでも登録できます。';
+  setPhoto(registerPhoto, currentPhoto);
+  showScreen('screen-register');
+}
+
+// 「やめる」：撮影の画面に戻る
+document.getElementById('register-cancel').addEventListener('click', () => {
+  showScreen('screen-camera');
+});
+
+// 「図鑑に登録」：入力内容と写真を保存する
+registerForm.addEventListener('submit', async (event) => {
+  event.preventDefault(); // フォームの標準の動き（ページの再読み込み）を止める
+  const entry = {
+    createdAt: new Date().toISOString(), // 登録した日時
+    photo: currentPhoto,                  // ぼかし済みの写真（Blob）
+    photoSource: currentSource,           // 'camera' か 'library'
+    method: registerSource,               // 'manual' か 'ai'
+    maker: field('maker').value.trim(),
+    name: field('name').value.trim(),
+    model_code: field('model_code').value.trim(),
+    period: field('period').value,
+    years: field('years').value.trim(),
+    place: field('place').value.trim(),
+    memo: field('memo').value.trim(),
+    // AIの候補から来た場合は、AIの判定内容も一緒に残す（あとで精度を調べるため）
+    ai: registerCandidate ? {
+      maker: registerCandidate.maker,
+      name: registerCandidate.name,
+      model_code: registerCandidate.model_code,
+      confidence: registerCandidate.confidence,
+    } : null,
+  };
+  try {
+    await dbAdd(entry);
+    await renderZukan();
+    showScreen('screen-zukan');
+  } catch (error) {
+    showError(`保存できませんでした：${error.message}`);
+  }
+});
+
+// 図鑑の一覧を作り直す関数
+async function renderZukan() {
+  const entries = await dbGetAll();
+  entries.reverse(); // 新しく登録したものを上にする
+
+  shownUrls.forEach((url) => URL.revokeObjectURL(url)); // 前の一時URLを片付ける
+  shownUrls = [];
+  zukanList.innerHTML = '';
+
+  zukanEmpty.hidden = entries.length > 0;
+  zukanCount.textContent = entries.length > 0 ? `${entries.length}台` : '';
+
+  entries.forEach((entry) => {
+    const card = makeElement('li', 'zukan-card');
+    const img = document.createElement('img');
+    img.alt = entry.name;
+    img.src = makeUrl(entry.photo);
+    card.appendChild(img);
+
+    const text = makeElement('div', 'card-text');
+    text.appendChild(makeElement('div', 'card-name', entry.name));
+    text.appendChild(makeElement('div', '', entry.maker));
+    text.appendChild(makeElement('div', '', formatDate(entry.createdAt)));
+    card.appendChild(text);
+
+    card.addEventListener('click', () => openDetail(entry));
+    zukanList.appendChild(card);
+  });
+}
+
+// 1台分の詳しいページを開く関数
+function openDetail(entry) {
+  detailEntryId = entry.id;
+  setPhoto(document.getElementById('detail-photo'), entry.photo);
+  document.getElementById('detail-title').textContent = `${entry.maker} ${entry.name}`;
+
+  const rows = [
+    ['型式', entry.model_code || '—'],
+    ['前期・中期・後期', entry.period],
+    ['年代', entry.years || '—'],
+    ['どこで見たか', entry.place || '—'],
+    ['登録日', formatDate(entry.createdAt)],
+    ['登録のしかた', entry.method === 'ai' ? 'AIの候補から' : '自分で入力'],
+    ['写真', entry.photoSource === 'camera' ? 'アプリで撮影' : 'アルバムから'],
+    ['メモ', entry.memo || '—'],
+  ];
+  if (entry.ai) {
+    rows.push(['AIの判定', `${entry.ai.maker} ${entry.ai.name}（${entry.ai.model_code}）確信度${entry.ai.confidence}%`]);
+  }
+
+  const tbody = document.getElementById('detail-rows');
+  tbody.innerHTML = '';
+  rows.forEach(([label, value]) => {
+    const tr = document.createElement('tr');
+    tr.appendChild(makeElement('th', '', label));
+    tr.appendChild(makeElement('td', '', value));
+    tbody.appendChild(tr);
+  });
+  showScreen('screen-detail');
+}
+
+document.getElementById('detail-back').addEventListener('click', () => {
+  showScreen('screen-zukan');
+});
+
+// 「この記録を削除」：確認してから消す
+document.getElementById('detail-delete').addEventListener('click', async () => {
+  if (detailEntryId === null) return;
+  if (!window.confirm('この記録を図鑑から削除します。元に戻せません。よろしいですか？')) return;
+  await dbDelete(detailEntryId);
+  detailEntryId = null;
+  await renderZukan();
+  showScreen('screen-zukan');
+});
+
+// <img> に写真（Blob）を表示する関数（前の一時URLは片付ける）
+function setPhoto(img, blob) {
+  if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+  const url = URL.createObjectURL(blob);
+  img.dataset.url = url;
+  img.src = url;
+}
+
+// 一覧用の一時URLを作って、あとで片付けられるように覚えておく関数
+function makeUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  shownUrls.push(url);
+  return url;
+}
+
+// 日時を「2026/12/06」の形にする関数
+function formatDate(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+}
+
+
+// ===== IndexedDB（ブラウザ内のデータベース）を使うための関数 =====
+// IndexedDB は「待ち」が多い仕組みなので、Promise で包んで await で使えるようにする
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    // 初めて開いたときだけ、保存場所（ストア）を作る。id は自動で 1, 2, 3… と付く
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+// 1件追加する
+async function dbAdd(entry) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).add(entry);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// 全件取り出す
+async function dbGetAll() {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+// 1件削除する
+async function dbDelete(id) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// ページを開いたときに、保存済みの図鑑を表示する
+renderZukan().catch((error) => showError(`図鑑を読み込めませんでした：${error.message}`));
+
+// ブラウザに「このページのデータは消さないで」とお願いする（対応しているブラウザだけ）
+if (navigator.storage && navigator.storage.persist) {
+  navigator.storage.persist();
 }
