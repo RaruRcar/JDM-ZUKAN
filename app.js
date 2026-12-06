@@ -554,6 +554,8 @@ async function renderZukan() {
   zukanEmpty.hidden = entries.length > 0;
   zukanCount.textContent = entries.length > 0 ? `${entries.length}台` : '';
 
+  updateShareBox(); // 公開図鑑のリンクを表示する（公開したことがある人だけ）
+
   entries.forEach((entry) => {
     const card = makeElement('li', 'zukan-card');
     const img = document.createElement('img');
@@ -582,6 +584,7 @@ function openDetail(entry) {
     [entry.model_code, entry.period !== '不明' ? entry.period : '', entry.years]
       .filter(Boolean).join('／');
   renderSpec(entry); // AIで作った図鑑データがあれば表示する
+  renderPublish(entry); // 公開の状態と、公開する／やめるボタン
 
   const rows = [
     ['型式', entry.model_code || '—'],
@@ -996,4 +999,302 @@ function powerWeightText(specs) {
 function readNumber(text, pattern) {
   const match = String(text || '').replace(/,/g, '').match(pattern);
   return match ? Number(match[1]) : null;
+}
+
+
+
+// ===== 機能C：図鑑を他の人に公開する =====
+// ・1台ずつ「公開する」を選べる。公開すると、写真（ぼかし済み）と車の情報が中継サーバーに送られる。
+// ・初めて公開したとき、サーバーから「公開ID」と「鍵」をもらい、このブラウザに保存する。
+//   鍵は公開をやめるときに必要。ブラウザのデータを消すと鍵もなくなるので注意。
+// ・場所は都道府県まで（または非公開）。メモは選んだときだけ公開する。
+// ・公開図鑑は、リンク（?u=公開ID）を知っている人だけが見られる。表示は24時間後から。
+
+const PREFECTURES = ['北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県', '群馬県',
+  '埼玉県', '千葉県', '東京都', '神奈川県', '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県',
+  '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県', '鳥取県', '島根県',
+  '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県',
+  '大分県', '宮崎県', '鹿児島県', '沖縄県'];
+const publishArea = document.getElementById('publish-area');
+
+// 公開ID・鍵・ニックネームを、このブラウザに保存・読み出しする（使えないブラウザでも止まらないように）
+function loadAccount() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('jdmzukan.account') || 'null');
+    return saved && saved.userId && saved.token ? saved : null;
+  } catch {
+    return null;
+  }
+}
+function saveAccount(account) {
+  try {
+    localStorage.setItem('jdmzukan.account', JSON.stringify(account));
+  } catch {
+    showError('公開用の鍵をこのブラウザに保存できませんでした（プライベートブラウズでは保存できません）');
+  }
+}
+
+// 公開図鑑のリンク（今開いているページのアドレス ＋ ?u=公開ID）
+function shareUrl(userId) {
+  return `${location.origin}${location.pathname}?u=${userId}`;
+}
+
+// 図鑑タブの「あなたの公開図鑑」欄を更新する
+function updateShareBox() {
+  const account = loadAccount();
+  const box = document.getElementById('share-box');
+  box.hidden = !account;
+  if (!account) return;
+  document.getElementById('share-name').textContent = account.nickname || '';
+  document.getElementById('share-url').value = shareUrl(account.userId);
+}
+
+document.getElementById('share-copy').addEventListener('click', async () => {
+  const url = document.getElementById('share-url').value;
+  try {
+    await navigator.clipboard.writeText(url);
+    document.getElementById('share-copy').textContent = 'コピーしました';
+  } catch {
+    document.getElementById('share-url').select(); // コピーできないブラウザでは、選んだ状態にする
+  }
+});
+document.getElementById('share-open').addEventListener('click', () => {
+  location.href = document.getElementById('share-url').value;
+});
+
+// 詳しいページの「公開」欄を作る
+function renderPublish(entry) {
+  publishArea.innerHTML = '';
+  if (entry.public) {
+    // すでに公開している
+    const when = new Date(entry.public.publishAt);
+    const shown = Date.now() >= entry.public.publishAt;
+    publishArea.appendChild(makeElement('span', 'public-badge', shown ? '公開中' : '公開待ち'));
+    publishArea.appendChild(makeElement('p', 'hint', shown
+      ? `公開図鑑に表示されています（${formatDate(when.toISOString())}から）。`
+      : `${when.getMonth() + 1}月${when.getDate()}日 ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')} から公開図鑑に表示されます。`));
+    const stop = makeElement('button', 'small-button', '公開をやめる');
+    stop.addEventListener('click', () => unpublishEntry(entry));
+    publishArea.appendChild(stop);
+    return;
+  }
+  // まだ公開していない：公開するボタン → 押すとフォームを出す
+  publishArea.appendChild(makeElement('p', 'hint', 'この記録はあなたのスマホの中だけにあります。'));
+  const open = makeElement('button', 'small-button', 'この記録を公開する');
+  open.addEventListener('click', () => showPublishForm(entry));
+  publishArea.appendChild(open);
+}
+
+// 公開するときのフォーム
+function showPublishForm(entry) {
+  const account = loadAccount();
+  publishArea.innerHTML = '';
+  const form = makeElement('form', 'publish-form');
+
+  // ニックネーム（初めてのときだけ）
+  if (!account) {
+    const label = makeElement('label', '', 'ニックネーム（公開図鑑に表示されます。本名は使わない）');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.name = 'nickname';
+    input.maxLength = 20;
+    input.placeholder = '例：JDM好きの高専生';
+    label.appendChild(input);
+    form.appendChild(label);
+  }
+
+  // 都道府県（初期設定は「公開しない」）
+  const prefLabel = makeElement('label', '', '見た場所（都道府県まで）');
+  const select = document.createElement('select');
+  select.name = 'prefecture';
+  select.appendChild(new Option('公開しない', ''));
+  PREFECTURES.forEach((p) => select.appendChild(new Option(p, p)));
+  prefLabel.appendChild(select);
+  form.appendChild(prefLabel);
+
+  // メモを公開するか（初期設定は公開しない）
+  const memoLabel = makeElement('label', 'check');
+  const memoCheck = document.createElement('input');
+  memoCheck.type = 'checkbox';
+  memoCheck.name = 'withMemo';
+  memoLabel.appendChild(memoCheck);
+  memoLabel.appendChild(makeElement('span', '', 'メモも公開する（個人が特定できることは書かない）'));
+  form.appendChild(memoLabel);
+
+  // 確認（チェックしないと公開できない）
+  const okLabel = makeElement('label', 'check');
+  const okCheck = document.createElement('input');
+  okCheck.type = 'checkbox';
+  okCheck.name = 'confirmed';
+  okCheck.required = true;
+  okLabel.appendChild(okCheck);
+  okLabel.appendChild(makeElement('span', '',
+    '写真のナンバーがぼかされていて、人の顔や家が分かるものが写っていないことを確認しました'));
+  form.appendChild(okLabel);
+
+  form.appendChild(makeElement('p', 'hint small',
+    '公開した車は24時間後に、リンクを知っている人だけが見られるようになります。「公開をやめる」でいつでも消せます。'));
+
+  const row = makeElement('div', 'button-row');
+  const cancel = makeElement('button', 'small-button', 'やめる');
+  cancel.type = 'button';
+  cancel.addEventListener('click', () => renderPublish(entry));
+  const submit = makeElement('button', 'small-button is-primary', '公開する');
+  submit.type = 'submit';
+  row.appendChild(cancel);
+  row.appendChild(submit);
+  form.appendChild(row);
+  const status = makeElement('p', 'hint');
+  form.appendChild(status);
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    status.textContent = '送信中…';
+    try {
+      const nicknameInput = form.elements.namedItem('nickname');
+      const body = {
+        userId: account?.userId,
+        token: account?.token,
+        nickname: nicknameInput ? nicknameInput.value : undefined,
+        photo: await blobToBase64(entry.photo),
+        entry: {
+          maker: entry.maker,
+          name: stripMaker(entry.maker, entry.name),
+          model_code: entry.model_code,
+          period: entry.period,
+          years: entry.years,
+          prefecture: select.value,
+          memo: memoCheck.checked ? entry.memo : '',
+        },
+      };
+      const data = await postJson('publish', body);
+      // 初めての公開なら、もらった公開IDと鍵を保存する
+      if (data.token) saveAccount({ userId: data.userId, token: data.token, nickname: data.nickname });
+      entry.public = { userId: data.userId, entryId: data.entryId, publishAt: data.publishAt };
+      await dbPut(entry);
+      renderPublish(entry);
+      updateShareBox();
+    } catch (error) {
+      status.textContent = `公開できませんでした：${error.message}`;
+      submit.disabled = false;
+    }
+  });
+  publishArea.appendChild(form);
+}
+
+// 公開をやめる
+async function unpublishEntry(entry) {
+  const account = loadAccount();
+  if (!account) {
+    showError('公開用の鍵がこのブラウザに見つかりません。公開をやめられません。');
+    return;
+  }
+  if (!window.confirm('この記録の公開をやめます。公開図鑑から消えます。よろしいですか？')) return;
+  try {
+    await postJson('unpublish', { userId: account.userId, token: account.token, entryId: entry.public.entryId });
+    delete entry.public;
+    await dbPut(entry);
+    renderPublish(entry);
+  } catch (error) {
+    showError(`公開をやめられませんでした：${error.message}`);
+  }
+}
+
+// 中継サーバーにJSONを送って、答えのJSONを受け取る関数
+async function postJson(path, body) {
+  const response = await fetch(new URL(path, WORKER_URL), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+  return data;
+}
+
+// 写真（Blob）を、送れる文字列（Base64）に変える関数
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]); // 「data:image/jpeg;base64,」の後ろだけ使う
+    reader.onerror = () => reject(new Error('写真を読み込めませんでした'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+
+// ===== 他の人の公開図鑑を見る（アドレスに ?u=公開ID が付いているとき）=====
+const viewUserId = new URLSearchParams(location.search).get('u');
+if (viewUserId) {
+  showPublicZukan(viewUserId);
+}
+
+async function showPublicZukan(userId) {
+  showScreen('screen-public');
+  document.querySelector('.tab-bar').hidden = true; // 他の人の図鑑を見ているときは、下のタブを隠す
+  const title = document.getElementById('public-title');
+  const status = document.getElementById('public-status');
+  const list = document.getElementById('public-list');
+  status.textContent = '読み込み中…';
+  try {
+    const response = await fetch(new URL(`u/${encodeURIComponent(userId)}`, WORKER_URL));
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || '図鑑が見つかりません');
+    title.textContent = `${data.nickname}さんの図鑑`;
+    status.textContent = data.entries.length > 0
+      ? `${data.entries.length}台が公開されています。`
+      : 'まだ表示できる車がありません（公開してから24時間後に表示されます）。';
+    list.innerHTML = '';
+    data.entries.forEach((record) => {
+      const card = makeElement('li', 'zukan-card');
+      const img = document.createElement('img');
+      img.alt = record.name;
+      img.loading = 'lazy';
+      img.src = new URL(`photo/${userId}/${record.id}`, WORKER_URL).toString();
+      card.appendChild(img);
+      const text = makeElement('div', 'card-text');
+      text.appendChild(makeElement('div', 'card-name', record.name));
+      text.appendChild(makeElement('div', '', record.maker));
+      if (record.prefecture) text.appendChild(makeElement('div', '', record.prefecture));
+      card.appendChild(text);
+      card.addEventListener('click', () => showPublicDetail(record, img.src));
+      list.appendChild(card);
+    });
+  } catch (error) {
+    title.textContent = '公開図鑑';
+    status.textContent = `表示できませんでした：${error.message}`;
+  }
+}
+
+// 公開図鑑の1台分を表示する
+function showPublicDetail(record, photoUrl) {
+  const box = document.getElementById('public-detail');
+  box.innerHTML = '';
+  const img = document.createElement('img');
+  img.className = 'result-photo';
+  img.src = photoUrl;
+  img.alt = record.name;
+  box.appendChild(img);
+  box.appendChild(makeElement('h3', 'detail-title', fullName(record.maker, record.name)));
+  const rows = [
+    ['型式', record.model_code || '—'],
+    ['前期・中期・後期', record.period],
+    ['年代', record.years || '—'],
+    ['見た場所', record.prefecture || '非公開'],
+    ['登録日', formatDate(record.createdAt)],
+  ];
+  if (record.memo) rows.push(['メモ', record.memo]);
+  const table = makeElement('table', 'detail-table');
+  const tbody = document.createElement('tbody');
+  rows.forEach(([label, value]) => {
+    const tr = document.createElement('tr');
+    tr.appendChild(makeElement('th', '', label));
+    tr.appendChild(makeElement('td', '', value));
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  box.appendChild(table);
+  box.hidden = false;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }

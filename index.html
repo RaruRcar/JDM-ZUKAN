@@ -5,13 +5,13 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JDM図鑑（試作）</title>
-  <!-- ?v=0.10 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
-  <link rel="stylesheet" href="style.css?v=0.10">
+  <!-- ?v=0.11 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <link rel="stylesheet" href="style.css?v=0.11">
 </head>
 <body>
   <header class="app-header">
     <!-- 版の番号を画面に出しておくと、スマホで最新版が開けているか一目でわかる -->
-    <h1>JDM図鑑 <small>試作版 v0.10</small></h1>
+    <h1>JDM図鑑 <small>試作版 v0.11</small></h1>
   </header>
 
   <main>
@@ -73,6 +73,16 @@
     <section id="screen-zukan" class="screen">
       <h2>図鑑 <small id="zukan-count" class="count"></small></h2>
       <p id="zukan-empty" class="hint">まだ登録された車はありません。</p>
+      <!-- 公開図鑑のリンク（1台でも公開すると表示される） -->
+      <div id="share-box" class="share-box" hidden>
+        <p><strong>あなたの公開図鑑</strong>：<span id="share-name"></span></p>
+        <p class="hint small">このリンクを知っている人だけが見られます。公開した車は24時間後に表示されます。</p>
+        <input id="share-url" class="share-url" readonly>
+        <div class="button-row">
+          <button id="share-copy" class="small-button">リンクをコピー</button>
+          <button id="share-open" class="small-button">公開図鑑を見る</button>
+        </div>
+      </div>
       <ul id="zukan-list" class="zukan-list"></ul>
       <p class="hint small">図鑑はこのスマホのブラウザの中だけに保存されます。ホーム画面に追加して使うと消えにくくなります。</p>
     </section>
@@ -117,7 +127,21 @@
 
       <h3 class="section-title">自分の記録</h3>
       <table class="detail-table"><tbody id="detail-rows"></tbody></table>
+
+      <!-- 公開（中身は app.js で作る） -->
+      <h3 class="section-title">公開</h3>
+      <div id="publish-area"></div>
+
       <button id="detail-delete" class="small-button danger">この記録を削除</button>
+    </section>
+
+    <!-- 画面6：他の人の公開図鑑（リンク ?u=公開ID で開いたとき） -->
+    <section id="screen-public" class="screen">
+      <h2 id="public-title">公開図鑑</h2>
+      <p id="public-status" class="hint"></p>
+      <ul id="public-list" class="zukan-list"></ul>
+      <div id="public-detail" class="public-detail" hidden></div>
+      <a class="big-button is-secondary link-button" href="./">自分も図鑑を作る</a>
     </section>
   </main>
 
@@ -131,6 +155,6 @@
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.10"></script>
+  <script src="app.js?v=0.11"></script>
 </body>
 </html>

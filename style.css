@@ -444,3 +444,82 @@ button.big-button:disabled {
 .spec-footer {
   margin-top: 12px;
 }
+
+/* ===== 図鑑の公開 ===== */
+.share-box {
+  background: #1b1f25;
+  border: 1px solid #2a9d4b;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.share-box p {
+  margin: 0 0 6px;
+}
+
+.share-url {
+  width: 100%;
+  padding: 8px;
+  font-size: 13px;
+  color: #c9d1d9;
+  background: #111418;
+  border: 1px solid #3a414b;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+
+.publish-form label {
+  display: block;
+  font-size: 13px;
+  color: #9aa4b0;
+  margin-bottom: 10px;
+}
+
+.publish-form input[type="text"],
+.publish-form select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px;
+  font-size: 16px;
+  color: #f2f2f2;
+  background: #1b1f25;
+  border: 1px solid #3a414b;
+  border-radius: 8px;
+}
+
+.publish-form .check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: #f2f2f2;
+}
+
+.publish-form .check input {
+  margin-top: 3px;
+  width: 20px;
+  height: 20px;
+}
+
+.public-badge {
+  display: inline-block;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #1f3a28;
+  color: #8fe0a8;
+  margin-bottom: 8px;
+}
+
+.public-detail {
+  margin: 12px 0;
+  padding: 12px;
+  background: #1b1f25;
+  border-radius: 12px;
+}
+
+a.link-button {
+  text-decoration: none;
+  margin-top: 16px;
+}

@@ -1,8 +1,13 @@
-// ===== JDM図鑑 AI中継サーバー（Cloudflare Workers 用）=====
-// 2つの機能がある：
-//   ・POST /         … 写真（ぼかし済みのJPEG）から車種の候補を出す
-//   ・POST /spec     … 車名から、図鑑ページ用の表（性能・特徴など）を作る
-// どちらも Claude API を呼ぶ。使いすぎを防ぐため、1日あたりの回数制限がある（KV の LIMITS を使う）。
+// ===== JDM図鑑 中継サーバー（Cloudflare Workers 用）=====
+// AIの機能（Claude API を呼ぶ。1日あたりの回数制限あり。KV の LIMITS を使う）：
+//   ・POST /           … 写真（ぼかし済みのJPEG）から車種の候補を出す
+//   ・POST /spec       … 車名から、図鑑ページ用の表（性能・特徴など）を作る
+// 図鑑の公開の機能（KV の PUBLIC に保存する）：
+//   ・POST /publish    … 1台を公開する（初めての人には「公開ID」と「鍵」を作って渡す）
+//   ・POST /unpublish  … 公開をやめる（鍵が必要）
+//   ・POST /mine       … 自分の公開中の一覧（公開待ちも含む。鍵が必要）
+//   ・GET  /u/公開ID    … その人の公開図鑑（誰でも見られる。公開待ちは出ない）
+//   ・GET  /photo/公開ID/記録ID … 公開された写真（誰でも見られる）
 //
 // 大事：APIキーはこのファイルに絶対に書かない。
 //       Cloudflare の管理画面で「シークレット」として ANTHROPIC_API_KEY という名前で登録する。
@@ -181,6 +186,13 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
     const cors = corsHeaders(origin);
+    const url = new URL(request.url);
+
+    // 公開された図鑑と写真は、誰でも見られる（どのページからでも読める）
+    if (request.method === 'GET') {
+      if (url.pathname.startsWith('/u/')) return handlePublicList(url, env);
+      if (url.pathname.startsWith('/photo/')) return handlePublicPhoto(url, env);
+    }
 
     // ブラウザが本番の送信の前に「送ってもいい？」と確認してくる（プリフライト）ので、許可を返す
     if (request.method === 'OPTIONS') {
@@ -192,13 +204,18 @@ export default {
     if (request.method !== 'POST') {
       return json({ error: 'POSTで送ってください' }, 405, cors);
     }
-    if (!env.ANTHROPIC_API_KEY) {
-      return json({ error: 'サーバーに ANTHROPIC_API_KEY が設定されていません' }, 500, cors);
-    }
+    const path = url.pathname;
 
-    const path = new URL(request.url).pathname;
+    // 図鑑の公開の機能（AIは使わない）
+    if (path === '/publish') return handlePublish(request, env, cors);
+    if (path === '/unpublish') return handleUnpublish(request, env, cors);
+    if (path === '/mine') return handleMine(request, env, cors);
+
     if (path !== '/spec' && path !== '/' && path !== '/identify') {
       return json({ error: 'その機能はありません' }, 404, cors);
+    }
+    if (!env.ANTHROPIC_API_KEY) {
+      return json({ error: 'サーバーに ANTHROPIC_API_KEY が設定されていません' }, 500, cors);
     }
 
     // AIを呼ぶ前に、回数制限を確認する（上限を超えていたら、ここで断る）
@@ -259,11 +276,11 @@ async function checkLimit(request, env) {
   return { ok: true, remaining: perUser - userCount - 1 };
 }
 
-// 文字列を、元に戻せない短い記号の列（SHA-256 ハッシュの先頭16文字）に変える関数
-async function hashText(text) {
+// 文字列を、元に戻せない記号の列（SHA-256 ハッシュ）に変える関数。length 文字だけ使う
+async function hashText(text, length = 16) {
   const data = new TextEncoder().encode(text);
   const digest = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, length);
 }
 
 
@@ -342,4 +359,191 @@ function toBase64(bytes) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+
+// ===== 機能3：図鑑の公開 =====
+// ・ログインの代わりに、初めて公開した人に「公開ID」（見せる用）と「鍵」（自分だけが持つ）を渡す。
+//   サーバーには鍵そのものは保存せず、元に戻せない形（ハッシュ）だけを保存する。
+// ・公開した記録は、24時間たってから見えるようになる（今その車がどこにいるかを追えないようにするため）。
+// ・場所は都道府県までしか受け付けない。細かい住所は保存しない。
+// ・公開図鑑は「リンクを知っている人だけが見られる」。全員の投稿が並ぶ一覧はまだ作らない
+//   （不適切な写真を見つけて消す仕組みができるまでは作らない）。
+
+const PUBLISH_DELAY_MS = 24 * 60 * 60 * 1000; // 公開されるまでの待ち時間（24時間）
+const MAX_PUBLIC_PER_USER = 300;              // 1人が公開できる最大の台数
+const PUBLISH_PER_DAY = 30;                    // 1つの回線から1日に公開できる回数
+const MAX_PUBLIC_PHOTO_BYTES = 600 * 1024;     // 公開する写真の大きさの上限（600KB）
+const PERIODS = ['前期', '中期', '後期', '不明'];
+const PREFECTURES = ['北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県', '群馬県',
+  '埼玉県', '千葉県', '東京都', '神奈川県', '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県',
+  '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県', '鳥取県', '島根県',
+  '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県',
+  '大分県', '宮崎県', '鹿児島県', '沖縄県'];
+const ID_PATTERN = /^[a-z0-9]{6,20}$/;
+
+// 1台を公開する
+async function handlePublish(request, env, cors) {
+  if (!env.PUBLIC) return json({ error: 'サーバーに公開用の保存場所（PUBLIC）が設定されていません' }, 500, cors);
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body.photo !== 'string') return json({ error: '写真がありません' }, 400, cors);
+
+  // 写真のチェック（JPEGであること、大きすぎないこと）
+  const photo = fromBase64(body.photo);
+  if (!photo || photo.length === 0 || photo.length > MAX_PUBLIC_PHOTO_BYTES) {
+    return json({ error: '写真が読めないか、大きすぎます' }, 413, cors);
+  }
+  if (!(photo[0] === 0xff && photo[1] === 0xd8)) return json({ error: 'JPEGの写真ではありません' }, 415, cors);
+
+  // 車の情報のチェック（長すぎる文字は切る。前期・後期と都道府県は決められた中からだけ）
+  const e = body.entry || {};
+  const clip = (value, max) => String(value ?? '').trim().slice(0, max);
+  const meta = {
+    maker: clip(e.maker, 40),
+    name: clip(e.name, 60),
+    model_code: clip(e.model_code, 30),
+    period: PERIODS.includes(e.period) ? e.period : '不明',
+    years: clip(e.years, 30),
+    prefecture: PREFECTURES.includes(e.prefecture) ? e.prefecture : '',
+    memo: clip(e.memo, 300),
+  };
+  if (!meta.maker || !meta.name) return json({ error: 'メーカーと車名が必要です' }, 400, cors);
+
+  // 公開ID と鍵（初めての人には新しく作る）
+  let userId = body.userId;
+  let newToken = null;
+  let user;
+  if (userId) {
+    user = await loadUserWithToken(env, userId, body.token);
+    if (!user) return json({ error: '公開用の鍵が合いません' }, 403, cors);
+  } else {
+    userId = randomId(10);
+    newToken = randomId(32);
+    user = { nickname: '', tokenHash: await hashText(newToken, 64), createdAt: new Date().toISOString(), count: 0 };
+  }
+  if (typeof body.nickname === 'string' && body.nickname.trim()) user.nickname = clip(body.nickname, 20);
+  if (!user.nickname) user.nickname = '名無しの車好き';
+  if (user.count >= MAX_PUBLIC_PER_USER) {
+    return json({ error: `公開できるのは1人${MAX_PUBLIC_PER_USER}台までです` }, 400, cors);
+  }
+
+  // 1日の公開回数の制限
+  const limit = await checkDaily(request, env, 'publish', PUBLISH_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, limit.status, cors);
+
+  // 保存する（写真、記録、その人の情報の3つ）
+  const entryId = randomId(12);
+  const now = Date.now();
+  const record = { ...meta, id: entryId, createdAt: new Date(now).toISOString(), publishAt: now + PUBLISH_DELAY_MS };
+  await env.PUBLIC.put(`photo:${userId}:${entryId}`, photo);
+  await env.PUBLIC.put(`entry:${userId}:${entryId}`, JSON.stringify(record));
+  user.count += 1;
+  await env.PUBLIC.put(`user:${userId}`, JSON.stringify(user));
+
+  // 鍵は、初めての人にだけこの1回だけ返す（サーバーには残らない）
+  return json({ userId, token: newToken, entryId, publishAt: record.publishAt, nickname: user.nickname }, 200, cors);
+}
+
+// 公開をやめる
+async function handleUnpublish(request, env, cors) {
+  if (!env.PUBLIC) return json({ error: 'サーバーに公開用の保存場所（PUBLIC）が設定されていません' }, 500, cors);
+  const body = await request.json().catch(() => null);
+  if (!body || !ID_PATTERN.test(String(body.entryId || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+  const user = await loadUserWithToken(env, body.userId, body.token);
+  if (!user) return json({ error: '公開用の鍵が合いません' }, 403, cors);
+
+  const key = `entry:${body.userId}:${body.entryId}`;
+  if (await env.PUBLIC.get(key)) {
+    await env.PUBLIC.delete(key);
+    await env.PUBLIC.delete(`photo:${body.userId}:${body.entryId}`);
+    user.count = Math.max(0, (user.count || 0) - 1);
+    await env.PUBLIC.put(`user:${body.userId}`, JSON.stringify(user));
+  }
+  return json({ ok: true }, 200, cors);
+}
+
+// 自分の公開中の一覧（公開待ちも含む）
+async function handleMine(request, env, cors) {
+  if (!env.PUBLIC) return json({ error: 'サーバーに公開用の保存場所（PUBLIC）が設定されていません' }, 500, cors);
+  const body = await request.json().catch(() => null);
+  const user = body && await loadUserWithToken(env, body.userId, body.token);
+  if (!user) return json({ error: '公開用の鍵が合いません' }, 403, cors);
+  const entries = await loadEntries(env, body.userId, true);
+  return json({ nickname: user.nickname, entries }, 200, cors);
+}
+
+// 誰でも見られる公開図鑑（公開待ちは出さない）
+async function handlePublicList(url, env) {
+  const headers = { 'Access-Control-Allow-Origin': '*' };
+  const userId = url.pathname.split('/')[2] || '';
+  if (!env.PUBLIC || !ID_PATTERN.test(userId)) return json({ error: '図鑑が見つかりません' }, 404, headers);
+  const user = await env.PUBLIC.get(`user:${userId}`, 'json');
+  if (!user) return json({ error: '図鑑が見つかりません' }, 404, headers);
+  const entries = await loadEntries(env, userId, false);
+  return json({ nickname: user.nickname, entries }, 200, { ...headers, 'Cache-Control': 'public, max-age=60' });
+}
+
+// 誰でも見られる公開写真（公開待ちの写真は出さない）
+async function handlePublicPhoto(url, env) {
+  const [, , userId, entryId] = url.pathname.split('/');
+  const notFound = new Response('Not found', { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
+  if (!env.PUBLIC || !ID_PATTERN.test(userId || '') || !ID_PATTERN.test(entryId || '')) return notFound;
+  const record = await env.PUBLIC.get(`entry:${userId}:${entryId}`, 'json');
+  if (!record || record.publishAt > Date.now()) return notFound;
+  const photo = await env.PUBLIC.get(`photo:${userId}:${entryId}`, 'arrayBuffer');
+  if (!photo) return notFound;
+  return new Response(photo, {
+    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' },
+  });
+}
+
+// その人の記録を全部読み出す（includePending が false なら、公開待ちは除く）。新しい順に並べる
+async function loadEntries(env, userId, includePending) {
+  const listed = await env.PUBLIC.list({ prefix: `entry:${userId}:` });
+  const records = await Promise.all(listed.keys.map((k) => env.PUBLIC.get(k.name, 'json')));
+  const now = Date.now();
+  return records
+    .filter((r) => r && (includePending || r.publishAt <= now))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+// 公開ID と鍵が合っていれば、その人の情報を返す（合わなければ null）
+async function loadUserWithToken(env, userId, token) {
+  if (!ID_PATTERN.test(String(userId || '')) || typeof token !== 'string' || token.length < 16) return null;
+  const user = await env.PUBLIC.get(`user:${userId}`, 'json');
+  if (!user) return null;
+  return (await hashText(token, 64)) === user.tokenHash ? user : null;
+}
+
+// 1日あたりの回数制限（公開用）。AIの回数制限とは別に数える
+async function checkDaily(request, env, kind, perUser) {
+  if (!env.LIMITS) return { ok: false, status: 500, message: 'サーバーに回数制限の設定（LIMITS）がありません' };
+  const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const key = `${kind}:${today}:${await hashText(ip + today)}`;
+  const count = Number(await env.LIMITS.get(key)) || 0;
+  if (count >= perUser) {
+    return { ok: false, status: 429, message: `今日の公開回数の上限（${perUser}回）に達しました。明日またお試しください。` };
+  }
+  await env.LIMITS.put(key, String(count + 1), { expirationTtl: 2 * 24 * 60 * 60 }).catch(() => {});
+  return { ok: true };
+}
+
+// 英小文字と数字だけの、ランダムな文字列を作る関数
+function randomId(length) {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return [...bytes].map((b) => chars[b % chars.length]).join('');
+}
+
+// Base64 の文字列を、バイト列に戻す関数（読めなければ null）
+function fromBase64(text) {
+  try {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
 }

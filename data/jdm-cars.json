@@ -1,0 +1,708 @@
+{
+ "_note": "車名と型式の一覧（Claudeの知識から作成。資料での確認はまだ。型式は代表的なものだけで、すべてではない）",
+ "cars": [
+  {
+   "maker": "トヨタ",
+   "name": "スプリンタートレノ",
+   "model_codes": [
+    "AE86",
+    "AE92",
+    "AE101",
+    "AE111"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "カローラレビン",
+   "model_codes": [
+    "AE86",
+    "AE92",
+    "AE101",
+    "AE111"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "スープラ",
+   "model_codes": [
+    "GA70",
+    "MA70",
+    "JZA70",
+    "JZA80"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "GRスープラ",
+   "model_codes": [
+    "DB42"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "MR2",
+   "model_codes": [
+    "AW11",
+    "SW20"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "MR-S",
+   "model_codes": [
+    "ZZW30"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "セリカ",
+   "model_codes": [
+    "ZZT230",
+    "ZZT231"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "セリカ GT-FOUR",
+   "model_codes": [
+    "ST165",
+    "ST185",
+    "ST205"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "スターレット",
+   "model_codes": [
+    "EP82",
+    "EP91"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "チェイサー",
+   "model_codes": [
+    "JZX90",
+    "JZX100"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "マークII",
+   "model_codes": [
+    "JZX90",
+    "JZX100",
+    "JZX110"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "クレスタ",
+   "model_codes": [
+    "JZX90",
+    "JZX100"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "ヴェロッサ",
+   "model_codes": [
+    "JZX110"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "アリスト",
+   "model_codes": [
+    "JZS147",
+    "JZS161"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "ソアラ",
+   "model_codes": [
+    "JZZ30"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "アルテッツァ",
+   "model_codes": [
+    "SXE10"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "セラ",
+   "model_codes": [
+    "EXY10"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "2000GT",
+   "model_codes": [
+    "MF10"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "86",
+   "model_codes": [
+    "ZN6"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "GR86",
+   "model_codes": [
+    "ZN8"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "GRヤリス",
+   "model_codes": [
+    "GXPA16"
+   ]
+  },
+  {
+   "maker": "トヨタ",
+   "name": "レクサス LFA",
+   "model_codes": [
+    "LFA10"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "スカイラインGT-R（ハコスカ）",
+   "model_codes": [
+    "KPGC10"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "スカイラインGT-R（ケンメリ）",
+   "model_codes": [
+    "KPGC110"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "スカイラインRS（鉄仮面など）",
+   "model_codes": [
+    "DR30"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "スカイラインGT-R",
+   "model_codes": [
+    "BNR32",
+    "BCNR33",
+    "BNR34"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "スカイライン GTS-t／GTS25t／25GT-t",
+   "model_codes": [
+    "HCR32",
+    "ECR33",
+    "ER34"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "スカイライン",
+   "model_codes": [
+    "V35"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "GT-R",
+   "model_codes": [
+    "R35"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "シルビア",
+   "model_codes": [
+    "S13",
+    "PS13",
+    "S14",
+    "S15"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "180SX",
+   "model_codes": [
+    "RS13",
+    "RPS13"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "フェアレディZ",
+   "model_codes": [
+    "S30",
+    "PS30",
+    "HS30",
+    "S130",
+    "Z31",
+    "Z32",
+    "Z33",
+    "Z34",
+    "RZ34"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "ローレル",
+   "model_codes": [
+    "C33",
+    "C34",
+    "C35"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "セフィーロ",
+   "model_codes": [
+    "A31"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "パルサー GTI-R",
+   "model_codes": [
+    "RNN14"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "ステージア 260RS",
+   "model_codes": [
+    "WGNC34"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "シーマ",
+   "model_codes": [
+    "Y31"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "レパード",
+   "model_codes": [
+    "F31"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "Be-1",
+   "model_codes": [
+    "BK10"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "パオ",
+   "model_codes": [
+    "PK10"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "フィガロ",
+   "model_codes": [
+    "FK10"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "エスカルゴ",
+   "model_codes": [
+    "G20"
+   ]
+  },
+  {
+   "maker": "日産",
+   "name": "ラシーン",
+   "model_codes": [
+    "RFNB14"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "NSX",
+   "model_codes": [
+    "NA1",
+    "NA2"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "S2000",
+   "model_codes": [
+    "AP1",
+    "AP2"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "インテグラ タイプR",
+   "model_codes": [
+    "DC2",
+    "DB8",
+    "DC5"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "シビック",
+   "model_codes": [
+    "EF9",
+    "EG6"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "シビック タイプR",
+   "model_codes": [
+    "EK9",
+    "EP3",
+    "FD2",
+    "FK2",
+    "FK8",
+    "FL5"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "CR-X",
+   "model_codes": [
+    "EF8"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "CR-X デルソル",
+   "model_codes": [
+    "EG2"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "ビート",
+   "model_codes": [
+    "PP1"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "S660",
+   "model_codes": [
+    "JW5"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "プレリュード",
+   "model_codes": [
+    "BA5",
+    "BB4",
+    "BB6"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "アコード ユーロR",
+   "model_codes": [
+    "CL1",
+    "CL7"
+   ]
+  },
+  {
+   "maker": "ホンダ",
+   "name": "S800",
+   "model_codes": [
+    "AS800"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "サバンナRX-7",
+   "model_codes": [
+    "SA22C",
+    "FC3S"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "RX-7",
+   "model_codes": [
+    "FD3S"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "RX-8",
+   "model_codes": [
+    "SE3P"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "ユーノス・ロードスター",
+   "model_codes": [
+    "NA6CE",
+    "NA8C"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "ロードスター",
+   "model_codes": [
+    "NB6C",
+    "NB8C",
+    "NCEC",
+    "ND5RC"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "ロードスターRF",
+   "model_codes": [
+    "NDERC"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "コスモスポーツ",
+   "model_codes": [
+    "L10A",
+    "L10B"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "ユーノスコスモ",
+   "model_codes": [
+    "JCESE",
+    "JC3SE"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "オートザム AZ-1",
+   "model_codes": [
+    "PG6SA"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "ファミリア GT-R",
+   "model_codes": [
+    "BG8Z"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "サバンナ RX-3",
+   "model_codes": [
+    "S124A"
+   ]
+  },
+  {
+   "maker": "マツダ",
+   "name": "RX500（コンセプトカー）",
+   "model_codes": []
+  },
+  {
+   "maker": "マツダ",
+   "name": "787B（レーシングカー）",
+   "model_codes": []
+  },
+  {
+   "maker": "三菱",
+   "name": "ランサーエボリューション",
+   "model_codes": [
+    "CD9A",
+    "CE9A",
+    "CN9A",
+    "CP9A",
+    "CT9A",
+    "CZ4A"
+   ]
+  },
+  {
+   "maker": "三菱",
+   "name": "ランサーエボリューション ワゴン",
+   "model_codes": [
+    "CT9W"
+   ]
+  },
+  {
+   "maker": "三菱",
+   "name": "GTO",
+   "model_codes": [
+    "Z15A",
+    "Z16A"
+   ]
+  },
+  {
+   "maker": "三菱",
+   "name": "FTO",
+   "model_codes": [
+    "DE3A"
+   ]
+  },
+  {
+   "maker": "三菱",
+   "name": "スタリオン",
+   "model_codes": [
+    "A187A"
+   ]
+  },
+  {
+   "maker": "三菱",
+   "name": "ギャラン VR-4",
+   "model_codes": [
+    "E39A",
+    "EC5A"
+   ]
+  },
+  {
+   "maker": "三菱",
+   "name": "パジェロエボリューション",
+   "model_codes": [
+    "V55W"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "インプレッサ WRX",
+   "model_codes": [
+    "GC8",
+    "GF8",
+    "GDB"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "インプレッサ WRX STI",
+   "model_codes": [
+    "GRB",
+    "GVB"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "インプレッサ 22B-STiバージョン",
+   "model_codes": [
+    "GC8改"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "WRX STI",
+   "model_codes": [
+    "VAB"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "WRX S4",
+   "model_codes": [
+    "VAG",
+    "VBH"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "レガシィ",
+   "model_codes": [
+    "BG5",
+    "BH5",
+    "BD5",
+    "BE5"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "アルシオーネSVX",
+   "model_codes": [
+    "CXW"
+   ]
+  },
+  {
+   "maker": "スバル",
+   "name": "BRZ",
+   "model_codes": [
+    "ZC6",
+    "ZD8"
+   ]
+  },
+  {
+   "maker": "スズキ",
+   "name": "カプチーノ",
+   "model_codes": [
+    "EA11R",
+    "EA21R"
+   ]
+  },
+  {
+   "maker": "スズキ",
+   "name": "スイフトスポーツ",
+   "model_codes": [
+    "HT81S",
+    "ZC31S",
+    "ZC32S",
+    "ZC33S"
+   ]
+  },
+  {
+   "maker": "スズキ",
+   "name": "アルトワークス",
+   "model_codes": [
+    "HA36S"
+   ]
+  },
+  {
+   "maker": "ダイハツ",
+   "name": "コペン",
+   "model_codes": [
+    "L880K",
+    "LA400K"
+   ]
+  },
+  {
+   "maker": "ダイハツ",
+   "name": "ストーリア X4",
+   "model_codes": [
+    "M112S"
+   ]
+  },
+  {
+   "maker": "いすゞ",
+   "name": "117クーペ",
+   "model_codes": [
+    "PA90"
+   ]
+  },
+  {
+   "maker": "いすゞ",
+   "name": "ピアッツァ",
+   "model_codes": [
+    "JR130"
+   ]
+  }
+ ]
+}
