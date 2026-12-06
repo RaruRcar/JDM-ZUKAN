@@ -320,7 +320,7 @@ function makeCandidateCard(candidate, index) {
   head.appendChild(makeElement('span', '', `確信度 ${confidence}%`));
   card.appendChild(head);
 
-  card.appendChild(makeElement('div', 'cand-name', `${candidate.maker} ${candidate.name}`));
+  card.appendChild(makeElement('div', 'cand-name', fullName(candidate.maker, candidate.name)));
   card.appendChild(makeElement('div', 'cand-meta',
     `型式：${candidate.model_code}／${candidate.period}／${candidate.years}`));
 
@@ -493,7 +493,7 @@ function openRegisterForm(source, candidate) {
   registerForm.reset();
   if (candidate) {
     field('maker').value = candidate.maker || '';
-    field('name').value = candidate.name || '';
+    field('name').value = stripMaker(candidate.maker, candidate.name); // 車名の頭にメーカー名が付いていたら外す
     field('model_code').value = candidate.model_code === '不明' ? '' : (candidate.model_code || '');
     field('period').value = candidate.period || '不明';
     field('years').value = candidate.years === '不明' ? '' : (candidate.years || '');
@@ -577,7 +577,7 @@ function openDetail(entry) {
   detailEntryId = entry.id;
   detailEntry = entry;
   setPhoto(document.getElementById('detail-photo'), entry.photo);
-  document.getElementById('detail-title').textContent = `${entry.maker} ${entry.name}`;
+  document.getElementById('detail-title').textContent = fullName(entry.maker, entry.name);
   document.getElementById('detail-sub').textContent =
     [entry.model_code, entry.period !== '不明' ? entry.period : '', entry.years]
       .filter(Boolean).join('／');
@@ -594,7 +594,7 @@ function openDetail(entry) {
     ['メモ', entry.memo || '—'],
   ];
   if (entry.ai) {
-    rows.push(['AIの判定', `${entry.ai.maker} ${entry.ai.name}（${entry.ai.model_code}）確信度${entry.ai.confidence}%`]);
+    rows.push(['AIの判定', `${fullName(entry.ai.maker, entry.ai.name)}（${entry.ai.model_code}）確信度${entry.ai.confidence}%`]);
   }
 
   const tbody = document.getElementById('detail-rows');
@@ -952,4 +952,22 @@ async function dbPut(entry) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+
+// ===== 表示の小さな修正 =====
+// AIが車名に「マツダ 787B」のようにメーカー名まで入れてくることがあるので、
+// 表示するときに「マツダ マツダ 787B」と二重にならないようにする。
+
+// 車名の先頭がメーカー名なら、その部分を取り除く関数
+function stripMaker(maker, name) {
+  const m = String(maker || '').trim();
+  const n = String(name || '').trim();
+  if (m && n.startsWith(m)) return n.slice(m.length).trim() || n;
+  return n;
+}
+
+// 「メーカー 車名」の形の表示名を作る関数（二重にならない）
+function fullName(maker, name) {
+  return `${maker} ${stripMaker(maker, name)}`.trim();
 }
