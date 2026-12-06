@@ -886,3 +886,234 @@ a {
   color: #f2f2f2;
   font-size: 16px; /* 16px未満だと iPhone で入力時に画面が拡大される */
 }
+
+/* ===== v0.17：見出し・メニュー・下のタブ（ここから下が、上の古い指定を上書きする） ===== */
+:root {
+  --bg: #111418;
+  --panel: #1b1f25;
+  --line: #2a2f36;
+  --text: #f2f2f2;
+  --sub: #9aa4b0;
+  --red: #e63946;
+  --tabbar-height: 64px;
+}
+
+body {
+  /* 下のタブ＋iPhoneの下のバーの分だけ、中身を上げる */
+  padding-bottom: calc(var(--tabbar-height) + 24px + env(safe-area-inset-bottom));
+}
+body.menu-open { overflow: hidden; }
+
+/* 見出し：左に三本線、中央にアプリ名。スクロールしても上に残る */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: 48px 1fr 48px;
+  align-items: center;
+  gap: 0;
+  padding: calc(4px + env(safe-area-inset-top)) 8px 4px;
+  background: rgba(17, 20, 24, 0.94);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* アプリ名：太い明朝体。「車」だけ赤く少し大きく、文字の下の線（ベースライン）はそろえる */
+.app-title {
+  margin: 0;
+  text-align: center;
+  font-family: "Shippori Mincho B1", "Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "YuMincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
+  font-weight: 800;
+  font-size: 26px;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+.app-title .title-car {
+  color: var(--red);
+  font-size: 1.2em; /* 「図鑑」より少しだけ大きい。同じ行の文字は下の線でそろうので、上に少し出っ張る */
+}
+.app-title.is-small { font-size: 20px; text-align: left; }
+
+/* 三本線のボタン：上が長く、下にいくほど短い。押せる範囲は48×48 */
+.menu-button {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 0 12px;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.menu-button span {
+  display: block;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--text);
+}
+.menu-button span:nth-child(1) { width: 24px; }
+.menu-button span:nth-child(2) { width: 17px; }
+.menu-button span:nth-child(3) { width: 10px; }
+
+/* 左から出てくるメニュー */
+.menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.55);
+}
+.side-menu {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 50;
+  width: min(80vw, 300px);
+  padding: calc(12px + env(safe-area-inset-top)) 0 calc(16px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  animation: menu-in 0.18s ease-out;
+}
+@keyframes menu-in { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+.side-menu[hidden], .menu-overlay[hidden] { display: none; }
+.side-menu-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 8px 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.menu-close {
+  width: 48px;
+  height: 48px;
+  font-size: 28px;
+  line-height: 1;
+  color: var(--sub);
+  background: none;
+  border: none;
+}
+.side-menu-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0;
+}
+.side-menu-list a {
+  display: flex;
+  align-items: center;
+  min-height: 52px; /* 指で押しやすい高さ */
+  padding: 0 20px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 16px;
+}
+.side-menu-list a:active { background: var(--line); }
+.menu-version {
+  margin: auto 20px 0;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+/* 下のタブ：みんな／図鑑／（撮影）／通知／プロフィール */
+.tab-bar {
+  z-index: 20;
+  align-items: flex-end;
+  height: calc(var(--tabbar-height) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: rgba(27, 31, 37, 0.97);
+  border-top: 1px solid var(--line);
+}
+.tab {
+  position: relative;
+  height: var(--tabbar-height);
+  padding: 8px 0 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--sub);
+  box-shadow: none;
+  cursor: pointer;
+}
+.tab svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tab.is-active {
+  color: var(--text);
+  font-weight: bold;
+  box-shadow: none;
+}
+.tab.is-active svg { stroke: var(--red); stroke-width: 2.1; }
+
+/* 中央の撮影ボタン：ほかより大きく、少し上に飛び出す。親指で一番押しやすい場所 */
+.tab-camera { overflow: visible; }
+.camera-circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0; /* タブの高さに押しつぶされて楕円にならないようにする */
+  width: 64px;
+  height: 64px;
+  margin-top: -30px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 4px solid var(--bg); /* まわりを背景色でふちどって、タブから切り抜いたように見せる */
+  box-shadow: 0 4px 14px rgba(230, 57, 70, 0.45);
+  transition: transform 0.1s;
+}
+.tab-camera .camera-circle svg {
+  width: 32px;
+  height: 32px;
+  stroke: #fff;
+  stroke-width: 1.9;
+}
+.tab-camera.is-active .camera-circle svg { stroke: #fff; }
+.tab-camera:active .camera-circle { transform: scale(0.94); }
+
+/* 通知の赤い点 */
+.tab-dot {
+  position: absolute;
+  top: 8px;
+  left: calc(50% + 7px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 2px solid var(--panel);
+}
+.tab-dot[hidden] { display: none; }
+
+/* 通知の一覧 */
+.notice-list { list-style: none; padding: 0; margin: 0; }
+.notice-item {
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.notice-item.is-new { border-left: 4px solid var(--red); }
+.notice-text { margin: 0 0 4px; line-height: 1.6; }
+.notice-time { margin: 0 0 8px; font-size: 12px; color: var(--sub); }
+
+.profile-stats { margin: -4px 0 12px; color: var(--sub); }
+
+@media (prefers-reduced-motion: reduce) {
+  .side-menu { animation: none; }
+  .camera-circle { transition: none; }
+}

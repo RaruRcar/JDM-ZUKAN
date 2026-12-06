@@ -3,18 +3,41 @@
 <head>
   <meta charset="UTF-8">
   <!-- スマホの画面幅に合わせて表示する設定 -->
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>JDM図鑑（試作）</title>
-  <!-- ?v=0.15 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
-  <link rel="stylesheet" href="style.css?v=0.15">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>車図鑑（試作）</title>
+  <!-- ?v=0.17 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <!-- 見出しの「車図鑑」だけに使う明朝体（Google Fonts）。text= で3文字分だけ読み込むので軽い。読めなくても端末の明朝体で表示される -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&text=%E8%BB%8A%E5%9B%B3%E9%91%91&display=swap">
+  <link rel="stylesheet" href="style.css?v=0.17">
 </head>
 <body>
   <header class="app-header">
-    <!-- 版の番号を画面に出しておくと、スマホで最新版が開けているか一目でわかる -->
-    <h1>JDM図鑑 <small>試作版 v0.15</small></h1>
-    <!-- ログイン・アカウントの画面を開くボタン（ログイン中はニックネームが出る） -->
-    <button id="account-button" class="header-button">ログイン</button>
+    <!-- 左上：メニュー（三本線）。利用規約・お問い合わせなど -->
+    <button id="menu-button" class="menu-button" aria-label="メニューを開く" aria-expanded="false" aria-controls="side-menu">
+      <span></span><span></span><span></span>
+    </button>
+    <!-- 中央：アプリの名前。「車」だけ赤く、少し大きい（文字の下の線はそろえる） -->
+    <h1 class="app-title"><span class="title-car">車</span>図鑑</h1>
+    <span class="header-spacer" aria-hidden="true"></span>
   </header>
+
+  <!-- 左から出てくるメニュー -->
+  <div id="menu-overlay" class="menu-overlay" hidden></div>
+  <nav id="side-menu" class="side-menu" aria-label="メニュー" hidden>
+    <div class="side-menu-head">
+      <span class="app-title is-small"><span class="title-car">車</span>図鑑</span>
+      <button id="menu-close" class="menu-close" aria-label="メニューを閉じる">×</button>
+    </div>
+    <ul class="side-menu-list">
+      <li><a href="terms.html#terms">利用規約</a></li>
+      <li><a href="terms.html#privacy">プライバシーポリシー</a></li>
+      <li><a href="terms.html#contact">お問い合わせ・削除のご依頼</a></li>
+    </ul>
+    <!-- 版の番号（スマホで最新版が開けているかの確認用） -->
+    <p class="menu-version">試作版 v0.17</p>
+  </nav>
 
   <main>
     <!-- 画面1：撮影（ステップ3で撮影と縮小、ステップ4でぼかしを作る） -->
@@ -40,7 +63,7 @@
 
         <!-- ステップ4：ナンバーぼかしの道具 -->
         <div class="blur-tools">
-          <p class="hint">ナンバーらしい場所は<strong>自動でぼかします</strong>（まちがえることがあります）。足りないところは<strong>指でなぞって四角く囲む</strong>と、モザイクがかかります。何か所でも囲めます。</p>
+          <p class="hint">ナンバーの部分を<strong>指でなぞって四角く囲む</strong>と、モザイクがかかります。何か所でも囲めます。</p>
           <div class="button-row">
             <button id="undo-blur" class="small-button">1つ戻す</button>
             <button id="confirm-blur" class="small-button is-primary">ぼかしを確定</button>
@@ -91,7 +114,6 @@
 
       <!-- バックアップの状態（ログインしているとサーバーに保存される） -->
       <p id="sync-status" class="hint small sync-status"></p>
-      <p class="footer-links"><a href="terms.html">利用規約・プライバシーポリシー</a> ／ <a href="terms.html#contact">お問い合わせ</a></p>
     </section>
 
     <!-- 画面4：図鑑に登録するフォーム（タブには出さず、ボタンから開く） -->
@@ -161,9 +183,16 @@
 
     <!-- 画面9：アカウント（ログイン・新規登録・バックアップ・削除）。中身は app.js で作る -->
     <section id="screen-account" class="screen">
-      <h2>アカウント</h2>
+      <h2>プロフィール</h2>
+      <p id="profile-stats" class="profile-stats"></p>
       <div id="account-content"></div>
-      <p class="footer-links"><a href="terms.html">利用規約・プライバシーポリシー</a> ／ <a href="terms.html#contact">お問い合わせ</a></p>
+    </section>
+
+    <!-- 画面10：通知（公開・通報などのお知らせ。この端末の記録から作る） -->
+    <section id="screen-notice" class="screen">
+      <h2>通知</h2>
+      <ul id="notice-list" class="notice-list"></ul>
+      <p id="notice-empty" class="hint">まだお知らせはありません。</p>
     </section>
 
     <!-- 画面7：みんなの投稿（新しい順。下までスクロールすると続きを読み込む） -->
@@ -175,7 +204,6 @@
       <p class="hint small">公開から24時間たった投稿が、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。</p>
       <ul id="feed-list" class="feed-list"></ul>
       <p id="feed-status" class="hint feed-status"></p>
-      <p class="footer-links"><a href="terms.html">利用規約・プライバシーポリシー</a> ／ <a href="terms.html#contact">お問い合わせ</a></p>
     </section>
 
     <!-- 画面8：投稿1件の詳しい画面（みんなの投稿・公開図鑑から開く） -->
@@ -204,19 +232,38 @@
   </main>
 
   <!-- 画面下のタブ。data-screen に、押したときに表示する画面のidを書いておく -->
-  <nav class="tab-bar">
-    <button class="tab is-active" data-screen="screen-camera">撮影</button>
-    <button class="tab" data-screen="screen-result">判定</button>
-    <button class="tab" data-screen="screen-zukan">図鑑</button>
-    <button class="tab" data-screen="screen-feed">みんな</button>
+  <!-- 親指が届きやすいように、よく使う「撮影」を中央に大きく置く -->
+  <nav class="tab-bar" aria-label="画面の切り替え">
+    <button class="tab" data-screen="screen-feed">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.4 2.7-5.6 6-5.6s6 2.2 6 5.6"/><circle cx="17" cy="9" r="2.6"/><path d="M16 13.9c2.9.2 5 2.2 5 5.1"/></svg>
+      <span>みんな</span>
+    </button>
+    <button class="tab" data-screen="screen-zukan">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5C4.7 20 4 19.3 4 18.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v16h5.5c.8 0 1.5-.7 1.5-1.5z"/></svg>
+      <span>図鑑</span>
+    </button>
+    <button class="tab tab-camera is-active" data-screen="screen-camera">
+      <span class="camera-circle">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3.5 14.5c0-1.4 1.1-2.5 2.5-2.5h4.6l2.4-6.5h6l2.4 6.5H26c1.4 0 2.5 1.1 2.5 2.5v9.5c0 1.4-1.1 2.5-2.5 2.5H6c-1.4 0-2.5-1.1-2.5-2.5z"/><circle cx="16" cy="19.5" r="5.3"/><circle cx="16" cy="19.5" r="2.2"/><path d="M6 9.5h3.2"/><path d="M24.5 15.5h1"/></svg>
+      </span>
+      <span>撮影</span>
+    </button>
+    <button class="tab" data-screen="screen-notice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.6 2.2H4.4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+      <span>通知</span>
+      <i id="notice-dot" class="tab-dot" hidden></i>
+    </button>
+    <button class="tab" data-screen="screen-account">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20.5c0-4 3.4-6.6 7.5-6.6s7.5 2.6 7.5 6.6"/></svg>
+      <span>プロフィール</span>
+    </button>
   </nav>
 
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="plate.js?v=0.15"></script>
-  <script src="app.js?v=0.15"></script>
+  <script src="app.js?v=0.17"></script>
   <!-- ログインの仕組み（Firebase）。type="module" なので app.js のあとに動く -->
-  <script type="module" src="auth.js?v=0.15"></script>
+  <script type="module" src="auth.js?v=0.17"></script>
 </body>
 </html>

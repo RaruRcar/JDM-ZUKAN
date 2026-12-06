@@ -25,16 +25,47 @@ const tabs = document.querySelectorAll('.tab');
 const screens = document.querySelectorAll('.screen');
 
 // 指定したidの画面だけを表示する関数
+// タブのない画面は、どのタブの中にいるかを決めておく（下のタブで「今どこにいるか」が分かるように）
+const TAB_OF_SCREEN = {
+  'screen-result': 'screen-camera',
+  'screen-register': 'screen-camera',
+  'screen-group': 'screen-zukan',
+  'screen-detail': 'screen-zukan',
+  'screen-public': 'screen-feed',
+  'screen-post': 'screen-feed',
+};
+
 function showScreen(screenId) {
   // 画面：idが一致するものだけ is-active を付け、それ以外からは外す
   screens.forEach((screen) => {
     screen.classList.toggle('is-active', screen.id === screenId);
   });
-  // タブ：押されたタブだけを強調表示する
+  // タブ：今いる場所のタブを強調表示する
+  const tabId = TAB_OF_SCREEN[screenId] || screenId;
   tabs.forEach((tab) => {
-    tab.classList.toggle('is-active', tab.dataset.screen === screenId);
+    const active = tab.dataset.screen === tabId;
+    tab.classList.toggle('is-active', active);
+    if (active) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
   });
 }
+
+// ===== 左上のメニュー（三本線） =====
+const menuButton = document.getElementById('menu-button');
+const sideMenu = document.getElementById('side-menu');
+const menuOverlay = document.getElementById('menu-overlay');
+function setMenu(open) {
+  sideMenu.hidden = !open;
+  menuOverlay.hidden = !open;
+  menuButton.setAttribute('aria-expanded', String(open));
+  document.body.classList.toggle('menu-open', open); // 開いている間は後ろの画面をスクロールさせない
+  if (open) document.getElementById('menu-close').focus();
+}
+menuButton.addEventListener('click', () => setMenu(sideMenu.hidden));
+menuOverlay.addEventListener('click', () => setMenu(false));
+document.getElementById('menu-close').addEventListener('click', () => { setMenu(false); menuButton.focus(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !sideMenu.hidden) { setMenu(false); menuButton.focus(); }
+});
 
 // 各タブに「押されたら showScreen を呼ぶ」という動きを登録する
 tabs.forEach((tab) => {
@@ -104,7 +135,6 @@ async function handlePhoto(input, source) {
     setConfirmed(false);
     redraw();
     blurStatus.textContent = 'まだぼかしは確定していません。';
-    autoBlur(); // ナンバーらしい場所を自動で探して、ぼかしの候補にする（スマホの中だけで動く）
 
     // 4. canvas の絵を JPEG（画質75%）のデータに変換して保存しておく
     currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', JPEG_QUALITY);
@@ -123,25 +153,6 @@ async function handlePhoto(input, source) {
   } finally {
     // 同じ写真をもう一度選んでも反応するように、選択状態を空に戻す
     input.value = '';
-  }
-}
-
-// ===== ステップ4.5：ナンバーの自動検出（plate.js） =====
-// 見つけた場所をぼかしの四角として入れるだけ。確定は必ず人が「ぼかしを確定」で行う。
-function autoBlur() {
-  let found = [];
-  try {
-    found = window.jdmPlate ? window.jdmPlate.detectPlatesOnCanvas(baseCanvas) : [];
-  } catch (error) {
-    found = []; // 自動検出がうまく動かなくても、手でぼかせば使える
-  }
-  if (found.length > 0) {
-    blurRects = found.map(({ x, y, w, h }) => ({ x, y, w, h }));
-    redraw();
-    blurStatus.textContent = `ナンバーらしい場所を${found.length}か所見つけて、自動でぼかしました。` +
-      'ナンバーが全部隠れているか、必ず自分の目で確かめてください。ずれていたら「1つ戻す」で消して、指で囲み直してください。';
-  } else {
-    blurStatus.textContent = 'ナンバーを自動では見つけられませんでした。指でナンバーを囲んでぼかしてください。';
   }
 }
 
@@ -575,6 +586,8 @@ async function renderZukan() {
   zukanList.innerHTML = '';
 
   const groups = groupEntries(entries);
+  document.getElementById('profile-stats').textContent = entries.length > 0
+    ? `${groups.length}車種・${entries.length}台を記録` : 'まだ記録はありません';
   zukanEmpty.hidden = entries.length > 0;
   zukanCount.textContent = entries.length > 0 ? `${groups.length}車種・${entries.length}台` : '';
 
@@ -1599,6 +1612,7 @@ async function syncNow() {
     setSyncStatus(`同期できませんでした：${error.message}`);
   } finally {
     cloud.syncing = false;
+    updateNoticeDot();
     if (cloud.again) {
       cloud.again = false;
       syncNow().catch(() => {});
@@ -1659,14 +1673,102 @@ const accountContent = document.getElementById('account-content');
 let accountMode = 'login'; // 'login' | 'signup' | 'reset'
 let accountNote = '';      // 画面を作り直しても残しておきたいお知らせ
 
+// プロフィールのタブ（読み上げ用の名前に、ログインの状態を入れる）。以前は右上のボタンだった
 function updateHeaderButton() {
-  const button = document.getElementById('account-button');
+  const tab = document.querySelector('.tab[data-screen="screen-account"]');
   const user = loggedInUser();
-  button.textContent = !user ? 'ログイン' : (cloud.me ? `${cloud.me.nickname}` : 'アカウント');
+  tab.setAttribute('aria-label', !user ? 'プロフィール（ログインしていません）' : `プロフィール（${cloud.me?.nickname || 'ログイン中'}）`);
+  updateNoticeDot();
 }
-document.getElementById('account-button').addEventListener('click', () => {
+document.querySelector('.tab[data-screen="screen-account"]').addEventListener('click', () => {
   renderAccount();
-  showScreen('screen-account');
+});
+
+// ===== 通知 =====
+// サーバーからお知らせを送る仕組みはまだないので、この端末にある記録（公開の状態など）からお知らせを作る。
+// 「新しいお知らせ」の赤い点は、最後に通知を開いた時刻より新しいものがあるときに出す。
+const NOTICE_SEEN_KEY = 'jdmzukan.noticeSeen';
+const NOTICE_FIRST_KEY = 'jdmzukan.noticeFirst';
+
+function readStore(key, fallback) {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
+}
+function writeStore(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 保存できなくても続ける */ }
+}
+// はじめて使うときは「今」を既読にする（前からある公開で、いきなり赤い点が出ないように）
+if (readStore(NOTICE_SEEN_KEY, null) === null) writeStore(NOTICE_SEEN_KEY, Date.now());
+
+// 時刻のないお知らせは、はじめて見つけた時刻を覚えておく
+function firstSeen(key) {
+  const map = readStore(NOTICE_FIRST_KEY, {});
+  if (!map[key]) { map[key] = Date.now(); writeStore(NOTICE_FIRST_KEY, map); }
+  return map[key];
+}
+
+async function buildNotices() {
+  const notices = [];
+  const user = loggedInUser();
+  if (!user) {
+    notices.push({ time: 0, text: 'ログインすると、図鑑がバックアップされ、「みんな」に公開できるようになります。', action: ['ログインする', 'screen-account'] });
+  } else if (!user.emailVerified) {
+    notices.push({ time: 0, text: 'メールアドレスの確認がまだです。届いたメールのリンクを押してから、プロフィールの「確認した」を押してください。', action: ['プロフィールを開く', 'screen-account'] });
+  }
+  const now = Date.now();
+  const entries = await dbGetAll();
+  entries.forEach((entry) => {
+    const name = fullName(entry.maker, entry.name);
+    const p = entry.public;
+    if (p && p.hidden) {
+      notices.push({ time: firstSeen(`hidden:${entry.serverId}`), text: `「${name}」は通報を受けたため、確認が終わるまで「みんな」に表示されません。`, entry });
+    } else if (p && p.publishAt <= now) {
+      notices.push({ time: p.publishAt, text: `「${name}」が「みんな」に表示されました。`, entry });
+    } else if (p) {
+      const when = new Date(p.publishAt);
+      notices.push({ time: firstSeen(`wait:${entry.serverId}`), text: `「${name}」は ${when.getMonth() + 1}月${when.getDate()}日 ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')} に「みんな」に表示されます。`, entry, quiet: true });
+    }
+    if (!entry.photo && !entry.serverId) {
+      notices.push({ time: firstSeen(`nophoto:${entry.id}`), text: `「${name}」の写真が読めません。削除して登録し直してください。`, entry });
+    }
+  });
+  notices.sort((a, b) => b.time - a.time);
+  return notices;
+}
+
+async function updateNoticeDot() {
+  const seen = readStore(NOTICE_SEEN_KEY, 0);
+  const unread = (await buildNotices()).some((n) => n.time > seen && !n.quiet);
+  document.getElementById('notice-dot').hidden = !unread;
+}
+
+async function renderNotices() {
+  const seen = readStore(NOTICE_SEEN_KEY, 0);
+  const notices = await buildNotices();
+  const list = document.getElementById('notice-list');
+  list.innerHTML = '';
+  document.getElementById('notice-empty').hidden = notices.length > 0;
+  notices.forEach((notice) => {
+    const li = makeElement('li', `notice-item${notice.time > seen && !notice.quiet ? ' is-new' : ''}`);
+    li.appendChild(makeElement('p', 'notice-text', notice.text));
+    if (notice.time > 0) li.appendChild(makeElement('p', 'notice-time', timeAgo(notice.time)));
+    if (notice.action) {
+      const button = makeElement('button', 'small-button', notice.action[0]);
+      button.addEventListener('click', () => { if (notice.action[1] === 'screen-account') renderAccount(); showScreen(notice.action[1]); });
+      li.appendChild(button);
+    } else if (notice.entry) {
+      const button = makeElement('button', 'small-button', '記録を開く');
+      button.addEventListener('click', () => openEntry(notice.entry.id, null));
+      li.appendChild(button);
+    }
+    list.appendChild(li);
+  });
+  writeStore(NOTICE_SEEN_KEY, Date.now()); // 開いたので既読にする
+  document.getElementById('notice-dot').hidden = true;
+}
+
+document.querySelector('.tab[data-screen="screen-notice"]').addEventListener('click', async () => {
+  await renderNotices();
+  if (cloudReady()) { await syncNow().catch(() => {}); await renderNotices(); } // 最新の公開の状態を取りにいく
 });
 
 // Firebase のエラーを、分かりやすい日本語にする
