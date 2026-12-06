@@ -92,6 +92,33 @@ main {
   width: 100%; /* 画面の幅いっぱいに表示（中身の画素数は変えない） */
   height: auto;
   border-radius: 12px;
+  touch-action: none; /* 写真の上で指を動かしたとき、画面がスクロールしないようにする */
+}
+
+/* ===== ぼかしの道具 ===== */
+.blur-tools {
+  margin-top: 8px;
+}
+
+.button-row {
+  display: flex;
+  gap: 8px; /* ボタンどうしのすき間 */
+}
+
+.small-button {
+  flex: 1;
+  padding: 12px;
+  font-size: 15px;
+  border-radius: 10px;
+  border: 1px solid #3a414b;
+  background: #1b1f25;
+  color: #fff;
+}
+
+.small-button.is-primary {
+  background: #e63946;
+  border-color: #e63946;
+  font-weight: bold;
 }
 
 /* ===== 下のタブ ===== */

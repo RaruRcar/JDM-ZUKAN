@@ -5,13 +5,13 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JDM図鑑（試作）</title>
-  <!-- ?v=0.3 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
-  <link rel="stylesheet" href="style.css?v=0.3">
+  <!-- ?v=0.4 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <link rel="stylesheet" href="style.css?v=0.4">
 </head>
 <body>
   <header class="app-header">
     <!-- 版の番号を画面に出しておくと、スマホで最新版が開けているか一目でわかる -->
-    <h1>JDM図鑑 <small>試作版 v0.3</small></h1>
+    <h1>JDM図鑑 <small>試作版 v0.4</small></h1>
   </header>
 
   <main>
@@ -35,6 +35,16 @@
       <div id="photo-area" class="photo-area" hidden>
         <canvas id="photo-canvas"></canvas>
         <p id="photo-info" class="hint"></p>
+
+        <!-- ステップ4：ナンバーぼかしの道具 -->
+        <div class="blur-tools">
+          <p class="hint">ナンバーの部分を<strong>指でなぞって四角く囲む</strong>と、モザイクがかかります。何か所でも囲めます。</p>
+          <div class="button-row">
+            <button id="undo-blur" class="small-button">1つ戻す</button>
+            <button id="confirm-blur" class="small-button is-primary">ぼかしを確定</button>
+          </div>
+          <p id="blur-status" class="hint"></p>
+        </div>
       </div>
     </section>
 
@@ -63,6 +73,6 @@
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.3"></script>
+  <script src="app.js?v=0.4"></script>
 </body>
 </html>

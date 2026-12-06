@@ -62,6 +62,12 @@ let currentPhoto = null;
 // 写真の出どころ（'camera' か 'library'）。後で「アプリで撮った写真だけ数える」などに使える
 let currentSource = null;
 
+// ステップ4で使う箱
+let baseCanvas = null;     // ぼかす前の元絵（縮小済み）
+let blurRects = [];        // ぼかした四角の一覧。{x, y, w, h} の形で入る
+let blurConfirmed = false; // 「ぼかしを確定」を押したかどうか。AIに送る前に必ず確認する
+const blurStatus = document.getElementById('blur-status');
+
 // 2つのボタンのどちらでも、写真が来たら同じ処理（handlePhoto）を動かす
 cameraInput.addEventListener('change', () => handlePhoto(cameraInput, 'camera'));
 libraryInput.addEventListener('change', () => handlePhoto(libraryInput, 'library'));
@@ -82,11 +88,20 @@ async function handlePhoto(input, source) {
     // 2. 縮小後の大きさを計算する
     const size = fitSize(img.naturalWidth, img.naturalHeight, MAX_SIZE);
 
-    // 3. canvas にその大きさで描く（ここで縮小される）
+    // 3. 縮小した写真を「元絵」として保存用の canvas に描く（ここで縮小される）
+    //    ぼかしは毎回この元絵の上からかけ直すので、元絵は別に取っておく
+    baseCanvas = document.createElement('canvas');
+    baseCanvas.width = size.width;
+    baseCanvas.height = size.height;
+    baseCanvas.getContext('2d').drawImage(img, 0, 0, size.width, size.height);
+
+    // 画面に表示する canvas も同じ大きさにして、元絵を写す
     photoCanvas.width = size.width;
     photoCanvas.height = size.height;
-    const ctx = photoCanvas.getContext('2d');
-    ctx.drawImage(img, 0, 0, size.width, size.height);
+    blurRects = []; // 新しい写真なので、ぼかしの記録は空にする
+    blurConfirmed = false;
+    redraw();
+    blurStatus.textContent = 'まだぼかしは確定していません。';
 
     // 4. canvas の絵を JPEG（画質85%）のデータに変換して保存しておく
     currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', 0.85);
@@ -107,6 +122,113 @@ async function handlePhoto(input, source) {
     input.value = '';
   }
 }
+
+// ===== ステップ4：ナンバーを手動でぼかす =====
+// 指で四角を描く → 離すとその範囲にモザイク → 「ぼかしを確定」でAIに送る写真を作り直す。
+
+let dragStart = null; // 指を置いた位置（なぞっていないときは null）
+
+// 画面上の指の位置を、canvas の中の画素の位置に変換する関数
+// （canvas は画面幅に合わせて伸び縮みして表示されているので、比率をかけて戻す）
+function toCanvasPoint(event) {
+  const box = photoCanvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - box.left) * (photoCanvas.width / box.width),
+    y: (event.clientY - box.top) * (photoCanvas.height / box.height),
+  };
+}
+
+// 2つの点から、左上の位置と幅・高さの形の四角を作る関数（どの向きになぞっても同じになる）
+function makeRect(a, b) {
+  // 写真の外まではみ出した分は、写真の端で切りそろえる
+  const left = Math.max(0, Math.min(a.x, b.x));
+  const top0 = Math.max(0, Math.min(a.y, b.y));
+  const right = Math.min(photoCanvas.width, Math.max(a.x, b.x));
+  const bottom = Math.min(photoCanvas.height, Math.max(a.y, b.y));
+  return {
+    x: left,
+    y: top0,
+    w: Math.max(0, right - left),
+    h: Math.max(0, bottom - top0),
+  };
+}
+
+// 指を置いたとき
+photoCanvas.addEventListener('pointerdown', (event) => {
+  if (!baseCanvas) return; // 写真がまだないときは何もしない
+  photoCanvas.setPointerCapture(event.pointerId); // 指が写真の外に出ても追いかける
+  dragStart = toCanvasPoint(event);
+});
+
+// 指を動かしているとき：囲んでいる範囲を赤い枠で見せる
+photoCanvas.addEventListener('pointermove', (event) => {
+  if (!dragStart) return;
+  redraw(makeRect(dragStart, toCanvasPoint(event)));
+});
+
+// 指を離したとき：その範囲をぼかしの一覧に加える
+photoCanvas.addEventListener('pointerup', (event) => {
+  if (!dragStart) return;
+  const rect = makeRect(dragStart, toCanvasPoint(event));
+  dragStart = null;
+  if (rect.w > 10 && rect.h > 10) { // 小さすぎる四角は、タップの誤操作とみなして無視
+    blurRects.push(rect);
+    blurConfirmed = false; // ぼかしを足したら、もう一度確定が必要
+    blurStatus.textContent = `${blurRects.length}か所を囲みました。終わったら「ぼかしを確定」を押してください。`;
+  }
+  redraw();
+});
+
+// 「1つ戻す」：最後に囲んだ四角を取り消す
+document.getElementById('undo-blur').addEventListener('click', () => {
+  if (blurRects.length === 0) return;
+  blurRects.pop();
+  blurConfirmed = false;
+  blurStatus.textContent = `${blurRects.length}か所を囲んでいます。`;
+  redraw();
+});
+
+// 「ぼかしを確定」：ぼかした状態の写真を、AIに送る写真として保存し直す
+document.getElementById('confirm-blur').addEventListener('click', async () => {
+  if (!baseCanvas) return;
+  redraw(); // 赤い枠が残っていない状態で保存する
+  currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', 0.85);
+  blurConfirmed = true;
+  blurStatus.textContent = blurRects.length === 0
+    ? '確定しました（ぼかしなし）。ナンバーが写っていない写真のときだけ、この状態で使ってください。'
+    : `確定しました（${blurRects.length}か所ぼかし済み）。`;
+});
+
+// 写真を描き直す関数：元絵 → 各四角にモザイク → （なぞり中なら）赤い枠
+function redraw(previewRect) {
+  const ctx = photoCanvas.getContext('2d');
+  ctx.drawImage(baseCanvas, 0, 0);
+  blurRects.forEach((rect) => pixelate(ctx, rect));
+  if (previewRect) {
+    ctx.strokeStyle = '#e63946';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(previewRect.x, previewRect.y, previewRect.w, previewRect.h);
+  }
+}
+
+// 四角の範囲にモザイクをかける関数
+// しくみ：範囲をいったん粗い小さな絵に縮め、それを引き伸ばして戻すと、大きなマス目になる
+function pixelate(ctx, rect) {
+  // マス目の大きさ：最低16画素。四角の短い辺の1/3以上にして、文字が読めないくらい粗くする
+  const block = Math.max(16, Math.round(Math.min(rect.w, rect.h) / 3));
+  const smallW = Math.max(1, Math.ceil(rect.w / block));
+  const smallH = Math.max(1, Math.ceil(rect.h / block));
+
+  const small = document.createElement('canvas');
+  small.width = smallW;
+  small.height = smallH;
+  small.getContext('2d').drawImage(ctx.canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, smallW, smallH);
+
+  ctx.imageSmoothingEnabled = false; // 引き伸ばすときに、なめらかにせずマス目のままにする
+  ctx.drawImage(small, 0, 0, smallW, smallH, rect.x, rect.y, rect.w, rect.h);
+  ctx.imageSmoothingEnabled = true;
+}
+
 
 // 写真ファイルを <img> として読み込む関数（読み込みが終わるまで待てるように Promise で包む）
 function loadImage(file) {
