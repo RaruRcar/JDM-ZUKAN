@@ -734,3 +734,63 @@ a {
 .handover-box {
   margin-bottom: 12px;
 }
+
+/* ===== アカウント ===== */
+.app-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-button {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 12px;
+  font-size: 14px;
+  color: #f2f2f2;
+  background: #2a2f36;
+  border: 1px solid #3a414b;
+  border-radius: 999px;
+}
+
+.account-form h3 {
+  margin: 0 0 12px;
+}
+
+.publish-form input[type="email"],
+.publish-form input[type="password"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px;
+  font-size: 16px;
+  color: #f2f2f2;
+  background: #1b1f25;
+  border: 1px solid #3a414b;
+  border-radius: 8px;
+}
+
+.text-button {
+  display: block;
+  margin: 12px auto 0;
+  padding: 6px;
+  font-size: 14px;
+  color: #7fb8ff;
+  background: none;
+  border: none;
+  text-decoration: underline;
+}
+
+.logout-button {
+  display: block;
+  margin-top: 20px;
+}
+
+.sync-status {
+  margin-top: 12px;
+  text-align: center;
+}

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>管理｜JDM図鑑</title>
-  <link rel="stylesheet" href="style.css?v=0.12">
+  <link rel="stylesheet" href="style.css?v=0.13">
 </head>
 <body>
   <header class="app-header">
@@ -80,27 +80,26 @@
       box.innerHTML = '';
       document.getElementById('report-count').textContent = `${reports.length}件`;
       if (reports.length === 0) box.appendChild(el('p', 'hint', '通報はありません。'));
-      reports.sort((a, b) => (b.report?.lastAt || '').localeCompare(a.report?.lastAt || ''));
-      reports.forEach(({ userId, entryId, report, record, nickname }) => {
+      reports.forEach((r) => {
         const card = el('div', 'admin-card');
-        if (!record) {
-          card.appendChild(el('p', '', `記録はすでにありません（${userId}/${entryId}）`));
+        if (!r.exists) {
+          card.appendChild(el('p', '', `投稿はすでにありません（${r.entryId}）`));
         } else {
           const img = el('img');
-          img.alt = record.name;
-          callAdmin('admin/photo', { userId, entryId }, true)
+          img.alt = r.name;
+          callAdmin('admin/photo', { entryId: r.entryId }, true)
             .then((blob) => { img.src = URL.createObjectURL(blob); })
             .catch(() => { img.alt = '写真を読み込めませんでした'; });
           card.appendChild(img);
-          card.appendChild(el('h3', '', `${record.maker} ${record.name}`));
+          card.appendChild(el('h3', '', `${r.maker} ${r.name}`));
           card.appendChild(el('p', 'hint',
-            `${nickname}さん ／ 公開ID ${userId} ／ ${record.prefecture || '場所なし'} ／ ${record.hidden ? '非表示中' : '表示中'}`));
-          if (record.memo) card.appendChild(el('p', '', `メモ：${record.memo}`));
+            `${r.nickname}さん ／ 公開ID ${r.publicId} ／ ${r.prefecture || '場所なし'} ／ ${r.hidden ? '非表示中' : '表示中'}`));
+          if (r.memo) card.appendChild(el('p', '', `公開メモ：${r.memo}`));
         }
-        const reasons = Object.entries(report?.reasons || {})
+        const reasons = Object.entries(r.reasons || {})
           .map(([key, count]) => `${reasonNames[key] || key}：${count}人`).join('　');
-        card.appendChild(el('p', '', `通報：${reasons}（合計${report?.reporters?.length || 0}人）`));
-        (report?.comments || []).forEach((c) => {
+        card.appendChild(el('p', '', `通報：${reasons}（合計${r.reporterCount}人）`));
+        (r.comments || []).forEach((c) => {
           card.appendChild(el('p', 'hint small', `「${c.text}」（${reasonNames[c.reason] || c.reason}）`));
         });
 
@@ -110,7 +109,7 @@
           button.addEventListener('click', async () => {
             if (!window.confirm(question)) return;
             try {
-              await callAdmin('admin/action', { action, userId, entryId });
+              await callAdmin('admin/action', { action, entryId: r.entryId });
               card.remove();
               statusText.textContent = `「${label}」をしました。`;
             } catch (error) {
@@ -119,9 +118,13 @@
           });
           row.appendChild(button);
         };
-        add('問題なし（表示に戻す）', 'restore', 'is-primary', 'この投稿を表示に戻し、通報の記録を消します。よろしいですか？');
-        add('この投稿を削除', 'delete', 'danger', 'この投稿を削除します。元に戻せません。よろしいですか？');
-        add('この人を利用停止', 'ban', 'danger', 'この人を利用停止にし、公開した記録を全部削除します。元に戻せません。よろしいですか？');
+        if (r.exists) {
+          add('問題なし（表示に戻す）', 'restore', 'is-primary', 'この投稿を表示に戻し、通報の記録を消します。よろしいですか？');
+          add('この投稿を削除', 'delete', 'danger', 'この投稿を削除します（持ち主の図鑑のバックアップからも消えます）。元に戻せません。よろしいですか？');
+          add('この人を利用停止', 'ban', 'danger', 'この人の公開を停止し、公開中の投稿を全部非公開にします。よろしいですか？');
+        } else {
+          add('通報の記録を消す', 'restore', '', 'この通報の記録を消します。よろしいですか？');
+        }
         card.appendChild(row);
         box.appendChild(card);
       });
@@ -132,16 +135,15 @@
       box.innerHTML = '';
       document.getElementById('contact-count').textContent = `${contacts.length}件`;
       if (contacts.length === 0) box.appendChild(el('p', 'hint', 'お問い合わせはありません。'));
-      contacts.sort((a, b) => (b.at || '').localeCompare(a.at || ''));
-      contacts.forEach((c) => {
+            contacts.forEach((c) => {
         const card = el('div', 'admin-card');
-        card.appendChild(el('p', 'hint', `${new Date(c.at).toLocaleString('ja-JP')} ／ 返信先：${c.email || 'なし'} ／ 公開ID：${c.userId || 'なし'}`));
+        card.appendChild(el('p', 'hint', `${new Date(c.at).toLocaleString('ja-JP')} ／ 返信先：${c.email || 'なし'} ／ ${c.uid ? 'ログイン中の人から' : 'ログインなし'}`));
         card.appendChild(el('p', '', c.message));
         const done = el('button', 'small-button', '対応済みにする（消す）');
         done.addEventListener('click', async () => {
           if (!window.confirm('このお問い合わせを消します。よろしいですか？')) return;
           try {
-            await callAdmin('admin/action', { action: 'done', contactKey: c.key });
+            await callAdmin('admin/action', { action: 'done', contactId: c.id });
             card.remove();
           } catch (error) {
             statusText.textContent = `できませんでした：${error.message}`;

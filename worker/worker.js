@@ -2,20 +2,16 @@
 // AIの機能（Claude API を呼ぶ。1日あたりの回数制限あり。KV の LIMITS を使う）：
 //   ・POST /           … 写真（ぼかし済みのJPEG）から車種の候補を出す
 //   ・POST /spec       … 車名から、図鑑ページ用の表（性能・特徴など）を作る
-// 図鑑の公開の機能（KV の PUBLIC に保存する）：
-//   ・POST /publish    … 1台を公開する（初めての人には「公開ID」と「鍵」を作って渡す）
-//   ・POST /unpublish  … 公開をやめる（鍵が必要）
-//   ・POST /mine       … 自分の公開中の一覧（公開待ちも含む。鍵が必要）
-//   ・GET  /u/公開ID    … その人の公開図鑑（誰でも見られる。公開待ちは出ない）
-//   ・GET  /photo/公開ID/記録ID … 公開された写真（誰でも見られる）
-//   ・GET  /feed       … みんなの投稿（新しい順。誰でも見られる）
-//   ・GET  /e/公開ID/記録ID … 1台分の記録（誰でも見られる）
-//   ・POST /report     … 投稿を通報する
-//   ・POST /contact    … 運営者へのお問い合わせ
+// アカウントの機能（ログインが必要。D1 の DB に文字、KV の PUBLIC に写真を保存する）：
+//   ・POST /me, /me/nickname          … 自分の情報、ニックネームの変更
+//   ・POST /my/list, /my/save, /my/photo, /my/delete … 図鑑の保存（バックアップと別のスマホへの復元）
+//   ・POST /my/publish, /my/unpublish  … 公開する／やめる
+//   ・POST /my/delete-account          … アカウントのデータを全部消す
+// 誰でも使える機能：
+//   ・GET  /feed, /u/公開ID, /e/記録ID, /photo/記録ID … みんなの投稿・その人の図鑑・1台分・写真
+//   ・POST /report, /contact           … 通報・お問い合わせ
 // 管理者だけの機能（ADMIN_TOKEN という秘密の合言葉が必要）：
-//   ・POST /admin/list   … 通報とお問い合わせの一覧
-//   ・POST /admin/photo  … 非表示になった写真も含めて見る
-//   ・POST /admin/action … 表示に戻す／削除／利用停止／お問い合わせを片付ける
+//   ・POST /admin/list, /admin/photo, /admin/action
 //
 // 大事：APIキーはこのファイルに絶対に書かない。
 //       Cloudflare の管理画面で「シークレット」として ANTHROPIC_API_KEY という名前で登録する。
@@ -198,10 +194,13 @@ export default {
 
     // 公開された図鑑と写真は、誰でも見られる（どのページからでも読める）
     if (request.method === 'GET') {
-      if (url.pathname.startsWith('/u/')) return handlePublicList(url, env);
-      if (url.pathname.startsWith('/photo/')) return handlePublicPhoto(url, env);
-      if (url.pathname === '/feed') return handleFeed(url, env);
-      if (url.pathname.startsWith('/e/')) return handlePublicEntry(url, env);
+      const routes = { u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry };
+      const first = url.pathname.split('/')[1];
+      if (url.pathname === '/feed' || routes[first]) {
+        if (!env.DB || !env.PUBLIC) return json({ error: 'サーバーの設定が足りません' }, 500, { 'Access-Control-Allow-Origin': '*' });
+        await ensureSchema(env);
+        return url.pathname === '/feed' ? handleFeed(url, env) : routes[first](url, env);
+      }
     }
 
     // ブラウザが本番の送信の前に「送ってもいい？」と確認してくる（プリフライト）ので、許可を返す
@@ -216,15 +215,32 @@ export default {
     }
     const path = url.pathname;
 
-    // 図鑑の公開の機能（AIは使わない）
-    if (path === '/publish') return handlePublish(request, env, cors);
-    if (path === '/unpublish') return handleUnpublish(request, env, cors);
-    if (path === '/mine') return handleMine(request, env, cors);
-    if (path === '/report') return handleReport(request, env, cors);
-    if (path === '/contact') return handleContact(request, env, cors);
-    if (path === '/admin/list') return handleAdminList(request, env, cors);
-    if (path === '/admin/photo') return handleAdminPhoto(request, env, cors);
-    if (path === '/admin/action') return handleAdminAction(request, env, cors);
+    // ログインしなくても使える機能（通報・お問い合わせ・管理者）
+    const openRoutes = {
+      '/report': handleReport, '/contact': handleContact,
+      '/admin/list': handleAdminList, '/admin/photo': handleAdminPhoto, '/admin/action': handleAdminAction,
+    };
+    if (openRoutes[path]) {
+      const missing = missingSetup(env, cors, false);
+      if (missing) return missing;
+      await ensureSchema(env);
+      return openRoutes[path](request, env, cors);
+    }
+
+    // ログインが必要な機能（アカウントと図鑑の保存・公開）
+    const userRoutes = {
+      '/me': handleMe, '/me/nickname': handleNickname,
+      '/my/list': handleMyList, '/my/save': handleMySave, '/my/photo': handleMyPhoto, '/my/delete': handleMyDelete,
+      '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/delete-account': handleDeleteAccount,
+    };
+    if (userRoutes[path]) {
+      const missing = missingSetup(env, cors, true);
+      if (missing) return missing;
+      const me = await requireUser(request, env, cors);
+      if (me.error) return me.error;
+      await ensureSchema(env);
+      return userRoutes[path](request, env, cors, me);
+    }
 
     if (path !== '/spec' && path !== '/' && path !== '/identify') {
       return json({ error: 'その機能はありません' }, 404, cors);
@@ -350,7 +366,7 @@ function corsHeaders(origin) {
   if (ALLOWED_ORIGINS.includes(origin)) {
     headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS';
-    headers['Access-Control-Allow-Headers'] = 'Content-Type';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'; // Authorization はログインの身分証明書（IDトークン）用
     headers['Access-Control-Expose-Headers'] = 'X-Remaining-Today'; // アプリが残り回数を読めるようにする
     headers['Access-Control-Max-Age'] = '86400';
   }
@@ -377,29 +393,22 @@ function toBase64(bytes) {
 }
 
 
-// ===== 機能3：図鑑の公開 =====
-// ・ログインの代わりに、初めて公開した人に「公開ID」（見せる用）と「鍵」（自分だけが持つ）を渡す。
-//   サーバーには鍵そのものは保存せず、元に戻せない形（ハッシュ）だけを保存する。
-// ・公開した記録は、24時間たってから見えるようになる（今その車がどこにいるかを追えないようにするため）。
-// ・場所は都道府県までしか受け付けない。細かい住所は保存しない。
-// ・「みんな」の一覧（feed）には、新しい順に最大 FEED_MAX 台を並べる。
+// ===== 機能3：アカウント・図鑑の保存・公開 =====
+// ・ログインは Firebase Authentication（メール＋パスワード）。パスワードは Google が管理し、このサーバーは見ない。
+//   アプリは「IDトークン」（Google が署名した、1時間で切れる身分証明書）を送ってくる。
+//   このサーバーは、その署名が本物か・期限内か・このアプリ用か・メール確認済みかを確かめてから処理する。
+// ・図鑑のデータ（文字）は D1（データベース、名前 DB）に、写真は KV（名前 PUBLIC）に保存する。
+// ・公開した記録は、公開から24時間たってから見えるようになる。場所は都道府県まで。
 // ・通報された投稿は非表示にして、管理者が確認する（表示に戻す／削除／利用停止）。
-//
-// KV（PUBLIC）に保存するもの：
-//   user:公開ID            … ニックネーム、鍵のハッシュ、公開した記録IDの一覧、利用停止かどうか
-//   entry:公開ID:記録ID     … 車の情報、公開される時刻、非表示かどうか
-//   photo:公開ID:記録ID     … 写真（JPEG）
-//   feed                   … 「みんな」の一覧（新しい順。小さな情報だけ）
-//   report:公開ID:記録ID    … 通報の内容
-//   contact:時刻:乱数       … お問い合わせ
 
+const FIREBASE_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 const PUBLISH_DELAY_MS = 24 * 60 * 60 * 1000; // 公開されるまでの待ち時間（24時間）
-const MAX_PUBLIC_PER_USER = 300;              // 1人が公開できる最大の台数
-const PUBLISH_PER_DAY = 30;                    // 1つの回線から1日に公開できる回数
+const MAX_ENTRIES_PER_USER = 300;             // 1人が保存できる最大の台数（無料枠を守るため）
+const UPLOAD_PER_DAY = 100;                    // 1人が1日に保存できる回数
+const PUBLISH_PER_DAY = 30;                    // 1人が1日に公開できる回数
 const REPORT_PER_DAY = 20;                     // 1つの回線から1日に通報できる回数
 const CONTACT_PER_DAY = 5;                     // 1つの回線から1日にお問い合わせできる回数
-const MAX_PUBLIC_PHOTO_BYTES = 600 * 1024;     // 公開する写真の大きさの上限（600KB）
-const FEED_MAX = 300;                          // 「みんな」の一覧に並べる最大の台数
+const MAX_PHOTO_BYTES = 600 * 1024;            // 保存する写真の大きさの上限（600KB）
 const FEED_PAGE = 20;                          // 「みんな」を1回に読み込む台数
 const HIDE_AFTER_REPORTS = 3;                  // この人数から通報されたら非表示にする
 // この理由の通報は、1人からでもすぐ非表示にする（人の情報を守るため。間違いなら管理者が戻す）
@@ -417,377 +426,523 @@ const PREFECTURES = ['北海道', '青森県', '岩手県', '宮城県', '秋田
   '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県', '鳥取県', '島根県',
   '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県',
   '大分県', '宮崎県', '鹿児島県', '沖縄県'];
-const ID_PATTERN = /^[a-z0-9]{6,20}$/;
-const NO_PUBLIC = 'サーバーに公開用の保存場所（PUBLIC）が設定されていません';
+const ID_PATTERN = /^[a-z0-9]{6,24}$/;
 const clip = (value, max) => String(value ?? '').trim().slice(0, max);
+const photoKey = (entryId) => `img:${entryId}`;
 
-// ----- 1台を公開する -----
-async function handlePublish(request, env, cors) {
-  if (!env.PUBLIC) return json({ error: NO_PUBLIC }, 500, cors);
-  const body = await request.json().catch(() => null);
-  if (!body || typeof body.photo !== 'string') return json({ error: '写真がありません' }, 400, cors);
-
-  // 写真のチェック（JPEGであること、大きすぎないこと）
-  const photo = fromBase64(body.photo);
-  if (!photo || photo.length === 0 || photo.length > MAX_PUBLIC_PHOTO_BYTES) {
-    return json({ error: '写真が読めないか、大きすぎます' }, 413, cors);
-  }
-  if (!(photo[0] === 0xff && photo[1] === 0xd8)) return json({ error: 'JPEGの写真ではありません' }, 415, cors);
-
-  // 車の情報のチェック（長すぎる文字は切る。前期・後期と都道府県は決められた中からだけ）
-  const e = body.entry || {};
-  const meta = {
-    maker: clip(e.maker, 40),
-    name: clip(e.name, 60),
-    model_code: clip(e.model_code, 30),
-    period: PERIODS.includes(e.period) ? e.period : '不明',
-    years: clip(e.years, 30),
-    prefecture: PREFECTURES.includes(e.prefecture) ? e.prefecture : '',
-    memo: clip(e.memo, 300),
-  };
-  if (!meta.maker || !meta.name) return json({ error: 'メーカーと車名が必要です' }, 400, cors);
-
-  // 公開ID と鍵（初めての人には新しく作る）
-  let userId = body.userId;
-  let newToken = null;
-  let user;
-  if (userId) {
-    user = await loadUserWithToken(env, userId, body.token);
-    if (!user) return json({ error: '公開用の鍵が合いません' }, 403, cors);
-    if (user.banned) return json({ error: 'この公開IDは利用停止されています' }, 403, cors);
-  } else {
-    userId = randomId(10);
-    newToken = randomId(32);
-    user = { nickname: '', tokenHash: await hashText(newToken, 64), createdAt: new Date().toISOString(), count: 0, entryIds: [] };
-  }
-  if (typeof body.nickname === 'string' && body.nickname.trim()) user.nickname = clip(body.nickname, 20);
-  if (!user.nickname) user.nickname = '名無しの車好き';
-  const entryIds = await getEntryIds(env, userId, user);
-  if (entryIds.length >= MAX_PUBLIC_PER_USER) {
-    return json({ error: `公開できるのは1人${MAX_PUBLIC_PER_USER}台までです` }, 400, cors);
-  }
-
-  // 1日の公開回数の制限
-  const limit = await checkDaily(request, env, 'publish', PUBLISH_PER_DAY);
-  if (!limit.ok) return json({ error: limit.message }, limit.status, cors);
-
-  // 保存する（写真、記録、その人の情報、みんなの一覧の4つ）
-  const entryId = randomId(12);
-  const now = Date.now();
-  const record = {
-    ...meta, id: entryId, userId, nickname: user.nickname,
-    createdAt: new Date(now).toISOString(), publishAt: now + PUBLISH_DELAY_MS, hidden: false,
-  };
-  await env.PUBLIC.put(`photo:${userId}:${entryId}`, photo);
-  await env.PUBLIC.put(`entry:${userId}:${entryId}`, JSON.stringify(record));
-  user.entryIds = [entryId, ...entryIds];
-  user.count = user.entryIds.length;
-  await env.PUBLIC.put(`user:${userId}`, JSON.stringify(user));
-  await feedAdd(env, record);
-
-  // 鍵は、初めての人にだけこの1回だけ返す（サーバーには残らない）
-  return json({ userId, token: newToken, entryId, publishAt: record.publishAt, nickname: user.nickname }, 200, cors);
+// ----- データベースの表（なければ自動で作る）-----
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
+     uid TEXT PRIMARY KEY, public_id TEXT UNIQUE NOT NULL, nickname TEXT NOT NULL DEFAULT '',
+     created_at INTEGER NOT NULL, banned INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS entries (
+     id TEXT PRIMARY KEY, uid TEXT NOT NULL, data TEXT NOT NULL, spec TEXT,
+     maker TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', model_code TEXT NOT NULL DEFAULT '',
+     period TEXT NOT NULL DEFAULT '不明', years TEXT NOT NULL DEFAULT '',
+     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, has_photo INTEGER NOT NULL DEFAULT 0,
+     is_public INTEGER NOT NULL DEFAULT 0, prefecture TEXT NOT NULL DEFAULT '', public_memo TEXT NOT NULL DEFAULT '',
+     publish_at INTEGER, hidden INTEGER NOT NULL DEFAULT 0)`,
+  'CREATE INDEX IF NOT EXISTS entries_uid ON entries(uid)',
+  'CREATE INDEX IF NOT EXISTS entries_feed ON entries(is_public, hidden, publish_at)',
+  `CREATE TABLE IF NOT EXISTS reports (
+     entry_id TEXT PRIMARY KEY, reasons TEXT NOT NULL, reporters TEXT NOT NULL, comments TEXT NOT NULL,
+     first_at INTEGER NOT NULL, last_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS contacts (
+     id TEXT PRIMARY KEY, message TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', uid TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)`,
+];
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  schemaReady = true;
 }
 
-// ----- 公開をやめる（本人） -----
-async function handleUnpublish(request, env, cors) {
-  if (!env.PUBLIC) return json({ error: NO_PUBLIC }, 500, cors);
+// 必要な設定がそろっているか確かめる（足りなければエラーの答えを返す）
+function missingSetup(env, cors, needAuth) {
+  if (!env.DB) return json({ error: 'サーバーにデータベース（DB）が設定されていません' }, 500, cors);
+  if (!env.PUBLIC) return json({ error: 'サーバーに写真の保存場所（PUBLIC）が設定されていません' }, 500, cors);
+  if (needAuth && !env.FIREBASE_PROJECT_ID) return json({ error: 'サーバーに FIREBASE_PROJECT_ID が設定されていません' }, 500, cors);
+  return null;
+}
+
+// ===== ログインしている人の確認（Firebase の IDトークンを確かめる）=====
+
+// Authorization: Bearer トークン を確かめて、ログインしている人の情報を返す。だめなら { error } を返す
+async function requireUser(request, env, cors) {
+  const header = request.headers.get('Authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return { error: json({ error: 'ログインしてください' }, 401, cors) };
+  let claims;
+  try {
+    claims = await verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
+  } catch {
+    return { error: json({ error: 'ログインの期限が切れたか、確認できませんでした。もう一度ログインしてください' }, 401, cors) };
+  }
+  if (!claims.email_verified) {
+    return { error: json({ error: 'メールアドレスの確認が済んでいません。届いたメールのリンクを押してください' }, 403, cors) };
+  }
+  return { uid: claims.sub, email: claims.email || '' };
+}
+
+// Firebase の公開鍵（署名を確かめるための鍵）を、期限が来るまで覚えておく
+let firebaseKeys = { keys: {}, expires: 0 };
+async function loadFirebaseKeys(force) {
+  if (!force && Date.now() < firebaseKeys.expires) return firebaseKeys.keys;
+  const response = await fetch(FIREBASE_CERTS_URL);
+  if (!response.ok) throw new Error('鍵を取得できませんでした');
+  const certs = await response.json();
+  const maxAge = Number((/max-age=(\d+)/.exec(response.headers.get('Cache-Control') || '') || [])[1]) || 3600;
+  const keys = {};
+  for (const [kid, pem] of Object.entries(certs)) {
+    const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
+    keys[kid] = await crypto.subtle.importKey('spki', spkiFromCertificate(der),
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  }
+  firebaseKeys = { keys, expires: Date.now() + maxAge * 1000 };
+  return keys;
+}
+
+// IDトークン（JWT）の中身と署名を、Firebase の説明どおりに確かめる
+async function verifyFirebaseToken(token, projectId) {
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('形がおかしい');
+  const header = JSON.parse(base64UrlToText(parts[0]));
+  const claims = JSON.parse(base64UrlToText(parts[1]));
+  const now = Math.floor(Date.now() / 1000);
+  if (header.alg !== 'RS256' || !header.kid) throw new Error('アルゴリズムが違う');
+  if (!(claims.exp > now)) throw new Error('期限切れ');
+  if (!(claims.iat <= now + 60)) throw new Error('発行時刻が未来');
+  if (!(claims.auth_time <= now + 60)) throw new Error('認証時刻が未来');
+  if (claims.aud !== projectId) throw new Error('別のアプリ用');
+  if (claims.iss !== `https://securetoken.google.com/${projectId}`) throw new Error('発行元が違う');
+  if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128) throw new Error('利用者IDがない');
+
+  let keys = await loadFirebaseKeys(false);
+  if (!keys[header.kid]) keys = await loadFirebaseKeys(true); // 鍵が新しくなっていたら取り直す
+  const key = keys[header.kid];
+  if (!key) throw new Error('鍵が見つからない');
+  const signature = base64UrlToBytes(parts[2]);
+  const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, signed);
+  if (!ok) throw new Error('署名が合わない');
+  return claims;
+}
+
+// 証明書（X.509）の中から、公開鍵の部分（SubjectPublicKeyInfo）を取り出す
+// 証明書は「型・長さ・中身」が入れ子になった形（ASN.1 DER）なので、順番にたどる
+function spkiFromCertificate(der) {
+  const read = (pos) => {
+    let length = der[pos + 1];
+    let headerSize = 2;
+    if (length & 0x80) {
+      const n = length & 0x7f;
+      length = 0;
+      for (let i = 0; i < n; i++) length = (length * 256) + der[pos + 2 + i];
+      headerSize = 2 + n;
+    }
+    return { tag: der[pos], start: pos, inner: pos + headerSize, end: pos + headerSize + length };
+  };
+  const certificate = read(0);
+  const tbs = read(certificate.inner);
+  let pos = tbs.inner;
+  if (read(pos).tag === 0xa0) pos = read(pos).end;      // version（あれば飛ばす）
+  for (let i = 0; i < 5; i++) pos = read(pos).end;       // 番号・署名方式・発行者・有効期間・持ち主 を飛ばす
+  const spki = read(pos);
+  return der.slice(spki.start, spki.end);
+}
+
+function base64UrlToBytes(text) {
+  const b64 = text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4);
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+function base64UrlToText(text) {
+  return new TextDecoder().decode(base64UrlToBytes(text));
+}
+
+// ===== 自分のアカウントと図鑑（ログインが必要）=====
+
+// POST /me … 自分の情報（なければ作る）。{ nickname } を送ると、初めてのときの名前になる
+async function handleMe(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  let user = await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(me.uid).first();
+  if (!user) {
+    const nickname = clip(body.nickname, 20) || '名無しの車好き';
+    user = { uid: me.uid, public_id: randomId(10), nickname, created_at: Date.now(), banned: 0 };
+    await env.DB.prepare('INSERT INTO users (uid, public_id, nickname, created_at) VALUES (?, ?, ?, ?)')
+      .bind(user.uid, user.public_id, user.nickname, user.created_at).run();
+  }
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM entries WHERE uid = ?').bind(me.uid).first('n');
+  return json({ publicId: user.public_id, nickname: user.nickname, banned: !!user.banned, entryCount: count, maxEntries: MAX_ENTRIES_PER_USER }, 200, cors);
+}
+
+// POST /me/nickname … ニックネームを変える
+async function handleNickname(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  const nickname = clip(body.nickname, 20);
+  if (!nickname) return json({ error: 'ニックネームを入れてください' }, 400, cors);
+  await env.DB.prepare('UPDATE users SET nickname = ? WHERE uid = ?').bind(nickname, me.uid).run();
+  return json({ ok: true, nickname }, 200, cors);
+}
+
+// POST /my/list … 自分の図鑑の一覧（写真は含まない）
+async function handleMyList(request, env, cors, me) {
+  const { results } = await env.DB.prepare(
+    'SELECT id, data, spec, created_at, updated_at, has_photo, is_public, prefecture, public_memo, publish_at, hidden FROM entries WHERE uid = ? ORDER BY created_at DESC',
+  ).bind(me.uid).all();
+  const entries = results.map((r) => ({
+    id: r.id,
+    data: JSON.parse(r.data),
+    spec: r.spec ? JSON.parse(r.spec) : null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    hasPhoto: !!r.has_photo,
+    public: r.is_public ? { prefecture: r.prefecture, withMemo: !!r.public_memo, publishAt: r.publish_at, hidden: !!r.hidden } : null,
+  }));
+  return json({ entries }, 200, cors);
+}
+
+// 図鑑の1台分の文字の情報を、決まった形にそろえる（長すぎる文字は切る）
+function cleanEntryData(d) {
+  d = d || {};
+  const ai = d.ai && typeof d.ai === 'object' ? {
+    maker: clip(d.ai.maker, 40), name: clip(d.ai.name, 60), model_code: clip(d.ai.model_code, 30),
+    confidence: Math.max(0, Math.min(100, Number(d.ai.confidence) || 0)),
+  } : null;
+  return {
+    maker: clip(d.maker, 40),
+    name: clip(d.name, 60),
+    model_code: clip(d.model_code, 30),
+    period: PERIODS.includes(d.period) ? d.period : '不明',
+    years: clip(d.years, 30),
+    place: clip(d.place, 60),
+    memo: clip(d.memo, 300),
+    method: d.method === 'ai' ? 'ai' : 'manual',
+    photoSource: d.photoSource === 'camera' ? 'camera' : 'library',
+    createdAt: clip(d.createdAt, 30),
+    ai,
+  };
+}
+
+// POST /my/save … 1台を保存する。id がなければ新しく作る。photo（Base64のJPEG）は新しく作るときに付ける
+async function handleMySave(request, env, cors, me) {
   const body = await request.json().catch(() => null);
-  if (!body || !ID_PATTERN.test(String(body.entryId || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
-  const user = await loadUserWithToken(env, body.userId, body.token);
-  if (!user) return json({ error: '公開用の鍵が合いません' }, 403, cors);
-  await removeEntry(env, body.userId, body.entryId, user);
+  if (!body) return json({ error: '送られた内容が読めません' }, 400, cors);
+  const user = await env.DB.prepare('SELECT banned FROM users WHERE uid = ?').bind(me.uid).first();
+  if (!user) return json({ error: '先にアカウントの準備が必要です（もう一度ログインしてください）' }, 400, cors);
+  const data = cleanEntryData(body.data);
+  if (!data.maker || !data.name) return json({ error: 'メーカーと車名が必要です' }, 400, cors);
+  const spec = body.spec && typeof body.spec === 'object' ? JSON.stringify(body.spec).slice(0, 20000) : null;
+  const now = Date.now();
+
+  // 更新（写真はそのまま）
+  if (body.id) {
+    if (!ID_PATTERN.test(String(body.id))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+    const result = await env.DB.prepare(
+      `UPDATE entries SET data = ?, spec = COALESCE(?, spec), maker = ?, name = ?, model_code = ?, period = ?, years = ?,
+       public_memo = CASE WHEN public_memo != '' THEN ? ELSE '' END, updated_at = ? WHERE id = ? AND uid = ?`,
+    ).bind(JSON.stringify(data), spec, data.maker, data.name, data.model_code, data.period, data.years,
+      data.memo, now, body.id, me.uid).run();
+    if (!result.meta.changes) return json({ error: 'その記録は見つかりません（別のスマホで削除されたかもしれません）' }, 404, cors);
+    return json({ id: body.id, updatedAt: now }, 200, cors);
+  }
+
+  // 新しく作る（写真が必要）
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM entries WHERE uid = ?').bind(me.uid).first('n');
+  if (count >= MAX_ENTRIES_PER_USER) return json({ error: `保存できるのは1人${MAX_ENTRIES_PER_USER}台までです` }, 400, cors);
+  const photo = typeof body.photo === 'string' ? fromBase64(body.photo) : null;
+  if (!photo || photo.length === 0 || photo.length > MAX_PHOTO_BYTES) return json({ error: '写真が読めないか、大きすぎます' }, 413, cors);
+  if (!(photo[0] === 0xff && photo[1] === 0xd8)) return json({ error: 'JPEGの写真ではありません' }, 415, cors);
+  const limit = await countDaily(env, `upload:${me.uid}`, UPLOAD_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, 429, cors);
+
+  const id = randomId(14);
+  await env.PUBLIC.put(photoKey(id), photo);
+  await env.DB.prepare(
+    `INSERT INTO entries (id, uid, data, spec, maker, name, model_code, period, years, created_at, updated_at, has_photo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+  ).bind(id, me.uid, JSON.stringify(data), spec, data.maker, data.name, data.model_code, data.period, data.years, now, now).run();
+  return json({ id, updatedAt: now }, 200, cors);
+}
+
+// POST /my/photo … 自分の写真を受け取る（別のスマホに図鑑を戻すとき）
+async function handleMyPhoto(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  const owned = ID_PATTERN.test(String(body.id || ''))
+    && await env.DB.prepare('SELECT 1 AS ok FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).first('ok');
+  if (!owned) return json({ error: '写真が見つかりません' }, 404, cors);
+  const photo = await env.PUBLIC.get(photoKey(body.id), 'arrayBuffer');
+  if (!photo) return json({ error: '写真が見つかりません' }, 404, cors);
+  return new Response(photo, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
+}
+
+// POST /my/delete … 1台を削除する（公開していれば公開も消える）
+async function handleMyDelete(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+  const result = await env.DB.prepare('DELETE FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).run();
+  if (result.meta.changes) {
+    await env.PUBLIC.delete(photoKey(body.id));
+    await env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(body.id).run();
+  }
   return json({ ok: true }, 200, cors);
 }
 
-// ----- 自分の公開中の一覧（公開待ち・非表示も含む。鍵が必要） -----
-async function handleMine(request, env, cors) {
-  if (!env.PUBLIC) return json({ error: NO_PUBLIC }, 500, cors);
-  const body = await request.json().catch(() => null);
-  const user = body && await loadUserWithToken(env, body.userId, body.token);
-  if (!user) return json({ error: '公開用の鍵が合いません' }, 403, cors);
-  const entries = await loadEntries(env, body.userId, user, true);
-  return json({ nickname: user.nickname, banned: !!user.banned, entries }, 200, cors);
+// POST /my/publish … 公開する { id, prefecture, withMemo }
+async function handleMyPublish(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+  const user = await env.DB.prepare('SELECT banned FROM users WHERE uid = ?').bind(me.uid).first();
+  if (!user) return json({ error: '先にアカウントの準備が必要です' }, 400, cors);
+  if (user.banned) return json({ error: 'このアカウントは公開が停止されています' }, 403, cors);
+  const row = await env.DB.prepare('SELECT data, is_public, publish_at FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).first();
+  if (!row) return json({ error: 'その記録は見つかりません' }, 404, cors);
+  if (!row.is_public) {
+    const limit = await countDaily(env, `publish:${me.uid}`, PUBLISH_PER_DAY);
+    if (!limit.ok) return json({ error: limit.message }, 429, cors);
+  }
+  const prefecture = PREFECTURES.includes(body.prefecture) ? body.prefecture : '';
+  const memo = body.withMemo ? JSON.parse(row.data).memo || '' : '';
+  const publishAt = row.is_public && row.publish_at ? row.publish_at : Date.now() + PUBLISH_DELAY_MS;
+  await env.DB.prepare('UPDATE entries SET is_public = 1, prefecture = ?, public_memo = ?, publish_at = ? WHERE id = ? AND uid = ?')
+    .bind(prefecture, memo, publishAt, body.id, me.uid).run();
+  return json({ ok: true, publishAt }, 200, cors);
 }
 
-// ----- 誰でも見られる：その人の公開図鑑 -----
-async function handlePublicList(url, env) {
-  const headers = { 'Access-Control-Allow-Origin': '*' };
-  const userId = url.pathname.split('/')[2] || '';
-  if (!env.PUBLIC || !ID_PATTERN.test(userId)) return json({ error: '図鑑が見つかりません' }, 404, headers);
-  const user = await env.PUBLIC.get(`user:${userId}`, 'json');
-  if (!user || user.banned) return json({ error: '図鑑が見つかりません' }, 404, headers);
-  const entries = await loadEntries(env, userId, user, false);
-  return json({ nickname: user.nickname, entries }, 200, { ...headers, 'Cache-Control': 'public, max-age=60' });
+// POST /my/unpublish … 公開をやめる { id }
+async function handleMyUnpublish(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+  await env.DB.prepare(`UPDATE entries SET is_public = 0, prefecture = '', public_memo = '', publish_at = NULL, hidden = 0 WHERE id = ? AND uid = ?`)
+    .bind(body.id, me.uid).run();
+  await env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(body.id).run();
+  return json({ ok: true }, 200, cors);
 }
 
-// ----- 誰でも見られる：1台分の記録 -----
-async function handlePublicEntry(url, env) {
-  const headers = { 'Access-Control-Allow-Origin': '*' };
-  const [, , userId, entryId] = url.pathname.split('/');
-  const record = await loadVisibleRecord(env, userId, entryId);
-  if (!record) return json({ error: '見つかりません（削除されたか、まだ公開されていません）' }, 404, headers);
-  return json(publicView(record), 200, { ...headers, 'Cache-Control': 'public, max-age=60' });
+// POST /my/delete-account … アカウントのデータを全部消す（写真・図鑑・利用者情報）
+// Firebase 側のアカウント（メールとパスワード）は、アプリがこのあと消す
+async function handleDeleteAccount(request, env, cors, me) {
+  await deleteAllOf(env, me.uid);
+  await env.DB.prepare('DELETE FROM users WHERE uid = ?').bind(me.uid).run();
+  return json({ ok: true }, 200, cors);
 }
 
-// ----- 誰でも見られる：写真 -----
-async function handlePublicPhoto(url, env) {
-  const [, , userId, entryId] = url.pathname.split('/');
-  const notFound = new Response('Not found', { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
-  const record = await loadVisibleRecord(env, userId, entryId);
-  if (!record) return notFound;
-  const photo = await env.PUBLIC.get(`photo:${userId}:${entryId}`, 'arrayBuffer');
-  if (!photo) return notFound;
-  return new Response(photo, {
-    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' },
-  });
+// その人の図鑑（写真・記録・通報）を全部消す
+async function deleteAllOf(env, uid) {
+  const { results } = await env.DB.prepare('SELECT id FROM entries WHERE uid = ?').bind(uid).all();
+  for (const { id } of results) await env.PUBLIC.delete(photoKey(id));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM reports WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
+    env.DB.prepare('DELETE FROM entries WHERE uid = ?').bind(uid),
+  ]);
 }
 
-// ----- 誰でも見られる：みんなの投稿（新しい順）-----
-// ?offset=0 から FEED_PAGE 台ずつ返す。次がなければ nextOffset は null
+// ===== 誰でも見られるもの =====
+// 「見られる投稿」の条件：公開中・非表示でない・公開時刻を過ぎた・持ち主が利用停止でない
+const VISIBLE = 'e.is_public = 1 AND e.hidden = 0 AND e.publish_at <= ? AND u.banned = 0';
+const PUBLIC_COLUMNS = 'e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo, e.publish_at AS publishAt, u.public_id AS publicId, u.nickname';
+const publicHeaders = { 'Access-Control-Allow-Origin': '*' };
+
+// GET /feed?before=時刻_番号 … みんなの投稿（新しい順）
 async function handleFeed(url, env) {
-  const headers = { 'Access-Control-Allow-Origin': '*' };
-  if (!env.PUBLIC) return json({ error: NO_PUBLIC }, 500, headers);
-  const offset = Math.max(0, Math.min(FEED_MAX, Number(url.searchParams.get('offset')) || 0));
+  const [beforeAt, beforeId] = String(url.searchParams.get('before') || '').split('_');
   const now = Date.now();
-  const visible = (await loadFeed(env)).filter((item) => item.publishAt <= now);
-  const items = visible.slice(offset, offset + FEED_PAGE);
-  const nextOffset = offset + FEED_PAGE < visible.length ? offset + FEED_PAGE : null;
-  return json({ items, nextOffset }, 200, { ...headers, 'Cache-Control': 'public, max-age=30' });
+  const cursor = Number(beforeAt) > 0 && ID_PATTERN.test(beforeId || '');
+  const sql = `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE}
+    ${cursor ? 'AND (e.publish_at < ? OR (e.publish_at = ? AND e.id < ?))' : ''}
+    ORDER BY e.publish_at DESC, e.id DESC LIMIT ?`;
+  const params = cursor ? [now, Number(beforeAt), Number(beforeAt), beforeId, FEED_PAGE + 1] : [now, FEED_PAGE + 1];
+  const { results } = await env.DB.prepare(sql).bind(...params).all();
+  const items = results.slice(0, FEED_PAGE);
+  const last = items[items.length - 1];
+  const next = results.length > FEED_PAGE ? `${last.publishAt}_${last.id}` : null;
+  return json({ items, next }, 200, { ...publicHeaders, 'Cache-Control': 'public, max-age=30' });
 }
 
-// ----- 通報する -----
+// GET /u/公開ID … その人の公開図鑑
+async function handlePublicList(url, env) {
+  const publicId = url.pathname.split('/')[2] || '';
+  if (!ID_PATTERN.test(publicId)) return json({ error: '図鑑が見つかりません' }, 404, publicHeaders);
+  const user = await env.DB.prepare('SELECT nickname, banned FROM users WHERE public_id = ?').bind(publicId).first();
+  if (!user || user.banned) return json({ error: '図鑑が見つかりません' }, 404, publicHeaders);
+  const { results } = await env.DB.prepare(
+    `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid WHERE u.public_id = ? AND ${VISIBLE} ORDER BY e.publish_at DESC LIMIT 300`,
+  ).bind(publicId, Date.now()).all();
+  return json({ nickname: user.nickname, entries: results }, 200, { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
+}
+
+// GET /e/記録ID … 1台分
+async function handlePublicEntry(url, env) {
+  const record = await loadVisible(env, url.pathname.split('/')[2]);
+  if (!record) return json({ error: '見つかりません（削除されたか、まだ公開されていません）' }, 404, publicHeaders);
+  return json(record, 200, { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
+}
+
+// GET /photo/記録ID … 公開された写真
+async function handlePublicPhoto(url, env) {
+  const id = url.pathname.split('/')[2];
+  const notFound = new Response('Not found', { status: 404, headers: publicHeaders });
+  if (!(await loadVisible(env, id))) return notFound;
+  const photo = await env.PUBLIC.get(photoKey(id), 'arrayBuffer');
+  if (!photo) return notFound;
+  return new Response(photo, { headers: { ...publicHeaders, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=3600' } });
+}
+
+async function loadVisible(env, id) {
+  if (!ID_PATTERN.test(String(id || ''))) return null;
+  return env.DB.prepare(`SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid WHERE e.id = ? AND ${VISIBLE}`)
+    .bind(id, Date.now()).first();
+}
+
+// ===== 通報とお問い合わせ（ログイン不要）=====
+
+// POST /report { entryId, reason, comment }
 async function handleReport(request, env, cors) {
-  if (!env.PUBLIC) return json({ error: NO_PUBLIC }, 500, cors);
   const body = await request.json().catch(() => null);
   if (!body || !REPORT_REASONS[body.reason]) return json({ error: '通報の理由を選んでください' }, 400, cors);
-  const { userId, entryId } = body;
-  const record = ID_PATTERN.test(String(userId || '')) && ID_PATTERN.test(String(entryId || ''))
-    ? await env.PUBLIC.get(`entry:${userId}:${entryId}`, 'json') : null;
-  if (!record) return json({ error: '通報する投稿が見つかりません（もう削除されたかもしれません）' }, 404, cors);
-
-  const limit = await checkDaily(request, env, 'report', REPORT_PER_DAY);
-  if (!limit.ok) return json({ error: limit.message }, limit.status, cors);
-
-  // 通報の記録（同じ回線からの2回目以降は人数に数えない）
-  const key = `report:${userId}:${entryId}`;
-  const report = (await env.PUBLIC.get(key, 'json')) || { reasons: {}, reporters: [], comments: [], firstAt: new Date().toISOString() };
+  const id = String(body.entryId || '');
+  const entry = ID_PATTERN.test(id) && await env.DB.prepare('SELECT hidden FROM entries WHERE id = ? AND is_public = 1').bind(id).first();
+  if (!entry) return json({ error: '通報する投稿が見つかりません（もう削除されたかもしれません）' }, 404, cors);
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const limit = await countDaily(env, `report:${await hashText(ip)}`, REPORT_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, 429, cors);
+
+  // 同じ回線からの2回目以降は人数に数えない
+  const row = await env.DB.prepare('SELECT * FROM reports WHERE entry_id = ?').bind(id).first();
+  const report = row
+    ? { reasons: JSON.parse(row.reasons), reporters: JSON.parse(row.reporters), comments: JSON.parse(row.comments), first_at: row.first_at }
+    : { reasons: {}, reporters: [], comments: [], first_at: Date.now() };
   const reporter = await hashText(`report:${ip}`);
-  const isNew = !report.reporters.includes(reporter);
-  if (isNew) {
+  if (!report.reporters.includes(reporter)) {
     report.reporters.push(reporter);
     report.reasons[body.reason] = (report.reasons[body.reason] || 0) + 1;
   }
   const comment = clip(body.comment, 300);
-  if (comment && report.comments.length < 20) report.comments.push({ reason: body.reason, text: comment, at: new Date().toISOString() });
-  report.lastAt = new Date().toISOString();
+  if (comment && report.comments.length < 20) report.comments.push({ reason: body.reason, text: comment, at: Date.now() });
+  await env.DB.prepare(
+    `INSERT INTO reports (entry_id, reasons, reporters, comments, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(entry_id) DO UPDATE SET reasons = excluded.reasons, reporters = excluded.reporters, comments = excluded.comments, last_at = excluded.last_at`,
+  ).bind(id, JSON.stringify(report.reasons), JSON.stringify(report.reporters), JSON.stringify(report.comments), report.first_at, Date.now()).run();
 
-  // 非表示にするかどうか
-  const shouldHide = PRIVACY_REASONS.includes(body.reason) || report.reporters.length >= HIDE_AFTER_REPORTS;
-  if (shouldHide && !record.hidden) {
-    record.hidden = true;
-    await env.PUBLIC.put(`entry:${userId}:${entryId}`, JSON.stringify(record));
-    await feedRemove(env, userId, entryId);
-  }
-  await env.PUBLIC.put(key, JSON.stringify(report));
-  return json({ ok: true, hidden: !!record.hidden }, 200, cors);
+  const hide = PRIVACY_REASONS.includes(body.reason) || report.reporters.length >= HIDE_AFTER_REPORTS;
+  if (hide && !entry.hidden) await env.DB.prepare('UPDATE entries SET hidden = 1 WHERE id = ?').bind(id).run();
+  return json({ ok: true, hidden: hide || !!entry.hidden }, 200, cors);
 }
 
-// ----- 運営者へのお問い合わせ -----
+// POST /contact { message, email }（ログインしていれば、誰からか分かるように uid も残す）
 async function handleContact(request, env, cors) {
-  if (!env.PUBLIC) return json({ error: NO_PUBLIC }, 500, cors);
   const body = await request.json().catch(() => null);
   const message = clip(body?.message, 1000);
   if (!message) return json({ error: 'お問い合わせの内容を書いてください' }, 400, cors);
   const email = clip(body?.email, 100);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: '返信先のメールアドレスの形がおかしいです' }, 400, cors);
-  const limit = await checkDaily(request, env, 'contact', CONTACT_PER_DAY);
-  if (!limit.ok) return json({ error: limit.message }, limit.status, cors);
-  const key = `contact:${new Date().toISOString()}:${randomId(6)}`;
-  await env.PUBLIC.put(key, JSON.stringify({
-    message, email, userId: ID_PATTERN.test(String(body?.userId || '')) ? body.userId : '', at: new Date().toISOString(),
-  }));
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const limit = await countDaily(env, `contact:${await hashText(ip)}`, CONTACT_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, 429, cors);
+  let uid = '';
+  if (request.headers.get('Authorization') && env.FIREBASE_PROJECT_ID) {
+    const me = await requireUser(request, env, cors);
+    if (!me.error) uid = me.uid;
+  }
+  await env.DB.prepare('INSERT INTO contacts (id, message, email, uid, at) VALUES (?, ?, ?, ?, ?)')
+    .bind(randomId(12), message, email, uid, Date.now()).run();
   return json({ ok: true }, 200, cors);
 }
 
-// ----- 管理者：通報とお問い合わせの一覧 -----
+// ===== 管理者だけの機能（ADMIN_TOKEN という合言葉が必要）=====
+
+async function isAdmin(env, body) {
+  if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 20) return false;
+  if (!body || typeof body.adminToken !== 'string') return false;
+  return (await hashText(body.adminToken, 64)) === (await hashText(env.ADMIN_TOKEN, 64));
+}
+
+// POST /admin/list … 通報とお問い合わせの一覧
 async function handleAdminList(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
-  const reportKeys = (await env.PUBLIC.list({ prefix: 'report:' })).keys;
-  const reports = await Promise.all(reportKeys.map(async ({ name }) => {
-    const [, userId, entryId] = name.split(':');
-    const [report, record, user] = await Promise.all([
-      env.PUBLIC.get(name, 'json'),
-      env.PUBLIC.get(`entry:${userId}:${entryId}`, 'json'),
-      env.PUBLIC.get(`user:${userId}`, 'json'),
-    ]);
-    return { userId, entryId, report, record, nickname: user?.nickname || '' };
-  }));
-  const contactKeys = (await env.PUBLIC.list({ prefix: 'contact:' })).keys;
-  const contacts = await Promise.all(contactKeys.map(async ({ name }) => ({ key: name, ...(await env.PUBLIC.get(name, 'json')) })));
-  return json({ reports, contacts, reasonNames: REPORT_REASONS }, 200, cors);
+  const { results: reports } = await env.DB.prepare(
+    `SELECT r.*, e.maker, e.name, e.prefecture, e.public_memo AS memo, e.hidden, e.uid, u.nickname, u.public_id AS publicId
+     FROM reports r LEFT JOIN entries e ON e.id = r.entry_id LEFT JOIN users u ON u.uid = e.uid ORDER BY r.last_at DESC LIMIT 100`,
+  ).all();
+  const { results: contacts } = await env.DB.prepare('SELECT * FROM contacts ORDER BY at DESC LIMIT 100').all();
+  return json({
+    reports: reports.map((r) => ({
+      entryId: r.entry_id, uid: r.uid, maker: r.maker, name: r.name, prefecture: r.prefecture, memo: r.memo,
+      hidden: !!r.hidden, nickname: r.nickname, publicId: r.publicId,
+      reasons: JSON.parse(r.reasons), reporterCount: JSON.parse(r.reporters).length, comments: JSON.parse(r.comments),
+      lastAt: r.last_at, exists: !!r.uid,
+    })),
+    contacts,
+    reasonNames: REPORT_REASONS,
+  }, 200, cors);
 }
 
-// ----- 管理者：写真を見る（非表示の写真も） -----
+// POST /admin/photo { entryId } … 非表示の写真も見る
 async function handleAdminPhoto(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
-  if (!ID_PATTERN.test(String(body.userId || '')) || !ID_PATTERN.test(String(body.entryId || ''))) {
-    return json({ error: '番号がおかしいです' }, 400, cors);
-  }
-  const photo = await env.PUBLIC.get(`photo:${body.userId}:${body.entryId}`, 'arrayBuffer');
+  if (!ID_PATTERN.test(String(body.entryId || ''))) return json({ error: '番号がおかしいです' }, 400, cors);
+  const photo = await env.PUBLIC.get(photoKey(body.entryId), 'arrayBuffer');
   if (!photo) return json({ error: '写真がありません' }, 404, cors);
   return new Response(photo, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
 }
 
-// ----- 管理者：対応する -----
+// POST /admin/action { action, entryId?, contactId? }
 //   restore … 問題なし。表示に戻して、通報の記録を消す
-//   delete  … その投稿を削除する
-//   ban     … その人を利用停止にして、公開した記録を全部削除する
-//   done    … お問い合わせを片付ける（contactKey を指定）
+//   delete  … その投稿を削除する（持ち主の図鑑からも消える）
+//   ban     … その投稿の持ち主を利用停止にして、公開していた記録を全部非公開にする
+//   done    … お問い合わせを片付ける
 async function handleAdminAction(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
-  const { action, userId, entryId } = body;
-
+  const { action, entryId } = body;
   if (action === 'done') {
-    if (!String(body.contactKey || '').startsWith('contact:')) return json({ error: '番号がおかしいです' }, 400, cors);
-    await env.PUBLIC.delete(body.contactKey);
+    await env.DB.prepare('DELETE FROM contacts WHERE id = ?').bind(String(body.contactId || '')).run();
     return json({ ok: true }, 200, cors);
   }
-  if (!ID_PATTERN.test(String(userId || ''))) return json({ error: '公開IDがおかしいです' }, 400, cors);
-  const user = await env.PUBLIC.get(`user:${userId}`, 'json');
-
-  if (action === 'ban') {
-    if (!user) return json({ error: 'その人が見つかりません' }, 404, cors);
-    for (const id of await getEntryIds(env, userId, user)) {
-      await removeEntry(env, userId, id, user);
-      await env.PUBLIC.delete(`report:${userId}:${id}`);
-    }
-    user.banned = true;
-    await env.PUBLIC.put(`user:${userId}`, JSON.stringify(user));
-    return json({ ok: true }, 200, cors);
-  }
-
   if (!ID_PATTERN.test(String(entryId || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
-  if (action === 'delete') {
-    if (user) await removeEntry(env, userId, entryId, user);
-    else {
-      await env.PUBLIC.delete(`entry:${userId}:${entryId}`);
-      await env.PUBLIC.delete(`photo:${userId}:${entryId}`);
-    }
-    await env.PUBLIC.delete(`report:${userId}:${entryId}`);
+  if (action === 'restore') {
+    await env.DB.batch([
+      env.DB.prepare('UPDATE entries SET hidden = 0 WHERE id = ?').bind(entryId),
+      env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(entryId),
+    ]);
     return json({ ok: true }, 200, cors);
   }
-  if (action === 'restore') {
-    const record = await env.PUBLIC.get(`entry:${userId}:${entryId}`, 'json');
-    if (record) {
-      record.hidden = false;
-      await env.PUBLIC.put(`entry:${userId}:${entryId}`, JSON.stringify(record));
-      await feedAdd(env, record);
-    }
-    await env.PUBLIC.delete(`report:${userId}:${entryId}`);
+  if (action === 'delete') {
+    await env.PUBLIC.delete(photoKey(entryId));
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM entries WHERE id = ?').bind(entryId),
+      env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(entryId),
+    ]);
+    return json({ ok: true }, 200, cors);
+  }
+  if (action === 'ban') {
+    const row = await env.DB.prepare('SELECT uid FROM entries WHERE id = ?').bind(entryId).first();
+    if (!row) return json({ error: 'その投稿はもうありません' }, 404, cors);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET banned = 1 WHERE uid = ?').bind(row.uid),
+      env.DB.prepare(`UPDATE entries SET is_public = 0, publish_at = NULL, prefecture = '', public_memo = '' WHERE uid = ?`).bind(row.uid),
+      env.DB.prepare('DELETE FROM reports WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(row.uid),
+    ]);
     return json({ ok: true }, 200, cors);
   }
   return json({ error: 'その操作はありません' }, 400, cors);
 }
 
-// ===== 公開のための部品 =====
+// ===== 部品 =====
 
-// 管理者の合言葉が合っているか（ADMIN_TOKEN が設定されていなければ、管理機能は使えない）
-async function isAdmin(env, body) {
-  if (!env.PUBLIC || !env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 20) return false;
-  if (!body || typeof body.adminToken !== 'string') return false;
-  return (await hashText(body.adminToken, 64)) === (await hashText(env.ADMIN_TOKEN, 64));
-}
-
-// 公開ID と鍵が合っていれば、その人の情報を返す（合わなければ null）
-async function loadUserWithToken(env, userId, token) {
-  if (!ID_PATTERN.test(String(userId || '')) || typeof token !== 'string' || token.length < 16) return null;
-  const user = await env.PUBLIC.get(`user:${userId}`, 'json');
-  if (!user) return null;
-  return (await hashText(token, 64)) === user.tokenHash ? user : null;
-}
-
-// その人が公開した記録IDの一覧（古い作りのデータには一覧がないので、そのときだけKVを数えて作る）
-async function getEntryIds(env, userId, user) {
-  if (Array.isArray(user.entryIds)) return user.entryIds;
-  const listed = await env.PUBLIC.list({ prefix: `entry:${userId}:` });
-  user.entryIds = listed.keys.map((k) => k.name.split(':')[2]);
-  return user.entryIds;
-}
-
-// その人の記録を全部読み出す（includeHidden が false なら、公開待ちと非表示は除く）。新しい順
-async function loadEntries(env, userId, user, includeHidden) {
-  const ids = await getEntryIds(env, userId, user);
-  const records = await Promise.all(ids.map((id) => env.PUBLIC.get(`entry:${userId}:${id}`, 'json')));
-  const now = Date.now();
-  return records
-    .filter((r) => r && (includeHidden || (r.publishAt <= now && !r.hidden)))
-    .map((r) => (includeHidden ? r : publicView(r)))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-// 誰でも見られる状態の記録だけを返す（公開待ち・非表示・利用停止の人のものは null）
-async function loadVisibleRecord(env, userId, entryId) {
-  if (!env.PUBLIC || !ID_PATTERN.test(userId || '') || !ID_PATTERN.test(entryId || '')) return null;
-  const record = await env.PUBLIC.get(`entry:${userId}:${entryId}`, 'json');
-  if (!record || record.hidden || record.publishAt > Date.now()) return null;
-  return record;
-}
-
-// 誰でも見られる形にする（中の管理用の項目は出さない）
-function publicView(r) {
-  const { hidden, ...rest } = r;
-  return rest;
-}
-
-// 記録を1つ消す（写真・記録・その人の一覧・みんなの一覧から）
-async function removeEntry(env, userId, entryId, user) {
-  await env.PUBLIC.delete(`entry:${userId}:${entryId}`);
-  await env.PUBLIC.delete(`photo:${userId}:${entryId}`);
-  const ids = await getEntryIds(env, userId, user);
-  user.entryIds = ids.filter((id) => id !== entryId);
-  user.count = user.entryIds.length;
-  await env.PUBLIC.put(`user:${userId}`, JSON.stringify(user));
-  await feedRemove(env, userId, entryId);
-}
-
-// 「みんな」の一覧の読み書き。一覧は feed という1つのキーに、新しい順の配列で入れておく
-// （KV の「一覧を取る」操作は無料枠が1日1,000回と少ないので、それを使わずに1回の読み出しで済ませる）
-async function loadFeed(env) {
-  return (await env.PUBLIC.get('feed', 'json')) || [];
-}
-async function feedAdd(env, record) {
-  const item = {
-    userId: record.userId, id: record.id, nickname: record.nickname,
-    maker: record.maker, name: record.name, model_code: record.model_code, period: record.period,
-    prefecture: record.prefecture, createdAt: record.createdAt, publishAt: record.publishAt,
-  };
-  const feed = (await loadFeed(env)).filter((f) => !(f.userId === item.userId && f.id === item.id));
-  feed.push(item);
-  feed.sort((a, b) => b.publishAt - a.publishAt);
-  await env.PUBLIC.put('feed', JSON.stringify(feed.slice(0, FEED_MAX)));
-}
-async function feedRemove(env, userId, entryId) {
-  const feed = await loadFeed(env);
-  const next = feed.filter((f) => !(f.userId === userId && f.id === entryId));
-  if (next.length !== feed.length) await env.PUBLIC.put('feed', JSON.stringify(next));
-}
-
-// 1日あたりの回数制限（公開・通報・お問い合わせ用）。AIの回数制限とは別に数える
-async function checkDaily(request, env, kind, perUser) {
-  if (!env.LIMITS) return { ok: false, status: 500, message: 'サーバーに回数制限の設定（LIMITS）がありません' };
+// 1日あたりの回数を数える（日本時間で数える）。上限を超えていたら ok: false
+async function countDaily(env, name, max) {
   const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-  const key = `${kind}:${today}:${await hashText(ip + today)}`;
-  const count = Number(await env.LIMITS.get(key)) || 0;
-  if (count >= perUser) {
-    return { ok: false, status: 429, message: `今日の上限（${perUser}回）に達しました。明日またお試しください。` };
-  }
-  await env.LIMITS.put(key, String(count + 1), { expirationTtl: 2 * 24 * 60 * 60 }).catch(() => {});
+  const key = `${name}:${today}`;
+  const row = await env.DB.prepare(
+    `INSERT INTO counters (key, count, expires) VALUES (?, 1, ?)
+     ON CONFLICT(key) DO UPDATE SET count = count + 1 RETURNING count`,
+  ).bind(key, Date.now() + 2 * 24 * 60 * 60 * 1000).first();
+  // 古い数字はときどき掃除する（約50回に1回）
+  if (Math.random() < 0.02) await env.DB.prepare('DELETE FROM counters WHERE expires < ?').bind(Date.now()).run();
+  if (row.count > max) return { ok: false, message: `今日の上限（${max}回）に達しました。明日またお試しください。` };
   return { ok: true };
 }
 

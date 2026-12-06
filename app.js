@@ -537,6 +537,7 @@ registerForm.addEventListener('submit', async (event) => {
     await dbAdd(entry);
     await renderZukan();
     showScreen('screen-zukan');
+    cloudSyncSoon(); // ログインしていれば、サーバーにもバックアップする
   } catch (error) {
     showError(`保存できませんでした：${error.message}`);
   }
@@ -618,8 +619,13 @@ document.getElementById('detail-back').addEventListener('click', () => {
 // 「この記録を削除」：確認してから消す
 document.getElementById('detail-delete').addEventListener('click', async () => {
   if (detailEntryId === null) return;
-  if (!window.confirm('この記録を図鑑から削除します。元に戻せません。よろしいですか？')) return;
+  const warning = detailEntry?.public ? '公開も取り消されます。' : '';
+  const backup = detailEntry?.serverId ? 'バックアップからも消えます。' : '';
+  if (!window.confirm(`この記録を図鑑から削除します。${warning}${backup}元に戻せません。よろしいですか？`)) return;
+  // バックアップ済みなら、サーバーにも「消した」と伝える（ログインしていないときは、次の同期で伝える）
+  if (detailEntry?.serverId) setPendingDeletes([...pendingDeletes(), detailEntry.serverId]);
   await dbDelete(detailEntryId);
+  cloudSyncSoon();
   detailEntryId = null;
   await renderZukan();
   showScreen('screen-zukan');
@@ -764,7 +770,9 @@ async function makeSpec(forceAi) {
     const same = all.find((other) => other.id !== entry.id && other.spec && carKey(other) === carKey(entry));
     if (same) {
       entry.spec = { ...same.spec, reused: true };
+      entry.dirty = true; // サーバーにも送る
       await dbPut(entry);
+      cloudSyncSoon();
       specStatus.textContent = '同じ車種の図鑑データがあったので、それを使いました（AIは使っていないので0円）。';
       renderSpec(entry);
       return;
@@ -801,7 +809,9 @@ async function makeSpec(forceAi) {
       ratingScale: data.ratingScale || 5, // 100点満点か、以前の5段階か
       createdAt: new Date().toISOString(),
     };
+    entry.dirty = true; // サーバーにも送る
     await dbPut(entry); // 作った図鑑データを記録に保存する（次からはAIを呼ばない）
+    cloudSyncSoon();
     const remaining = response.headers.get('X-Remaining-Today');
     specStatus.textContent = remaining !== null ? `AIの今日の残り回数：${remaining}回` : '';
     renderSpec(entry);
@@ -1003,112 +1013,597 @@ function readNumber(text, pattern) {
 
 
 
-// ===== 機能C：図鑑を他の人に公開する =====
-// ・1台ずつ「公開する」を選べる。公開すると、写真（ぼかし済み）と車の情報が中継サーバーに送られる。
-// ・初めて公開したとき、サーバーから「公開ID」と「鍵」をもらい、このブラウザに保存する。
-//   鍵は公開をやめるときに必要。ブラウザのデータを消すと鍵もなくなるので注意。
-// ・場所は都道府県まで（または非公開）。メモは選んだときだけ公開する。
-// ・公開図鑑は、リンク（?u=公開ID）を知っている人だけが見られる。表示は24時間後から。
+// ===== アカウント（ログイン）と、図鑑のバックアップ（同期）=====
+// ・ログインしていなければ、今までどおりスマホの中だけで使える。
+// ・ログインしてメールの確認が済むと、図鑑をサーバーにバックアップする。別のスマホでログインすると図鑑が戻る。
+// ・このスマホの図鑑の1台分には、次の印を付けて管理する：
+//     serverId … サーバー側の番号（バックアップ済みなら付いている）
+//     dirty    … スマホ側で変えたが、まだサーバーに送っていない
+//     public   … 公開の状態 { publishAt, prefecture, withMemo, hidden }
 
+const cloud = {
+  me: null,        // サーバー上の自分の情報 { publicId, nickname, banned, entryCount, maxEntries }
+  syncing: false,
+  again: false,    // 同期中にもう一度頼まれたら、終わったあとにもう一度やる
+  status: '',
+};
+const authState = () => window.jdmAuth || { configured: false, ready: false };
+const loggedInUser = () => authState().user || null;
+const isVerified = () => !!loggedInUser()?.emailVerified;
+const cloudReady = () => isVerified() && !!cloud.me;
+
+// ログインが必要な中継サーバーの機能を呼ぶ（身分証明書を付けて送る）
+async function callMy(path, body, asBlob) {
+  const token = await authState().getToken();
+  const response = await fetch(new URL(path, WORKER_URL), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body || {}),
+  });
+  if (asBlob && response.ok) return response.blob();
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+  return data;
+}
+
+// ログインしなくても使える中継サーバーの機能を呼ぶ
+async function postJson(path, body) {
+  const response = await fetch(new URL(path, WORKER_URL), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+  return data;
+}
+
+// 写真（Blob）を、送れる文字列（Base64）に変える関数
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('写真を読み込めませんでした'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+// サーバーに送る「文字の情報」だけを取り出す
+function entryData(entry) {
+  return {
+    maker: entry.maker, name: entry.name, model_code: entry.model_code, period: entry.period,
+    years: entry.years, place: entry.place, memo: entry.memo, method: entry.method,
+    photoSource: entry.photoSource, createdAt: entry.createdAt, ai: entry.ai || null,
+  };
+}
+
+// 削除したけれど、まだサーバーに伝えられていない記録の番号（次の同期で伝える）
+function pendingDeletes() {
+  try { return JSON.parse(localStorage.getItem('jdmzukan.pendingDeletes') || '[]'); } catch { return []; }
+}
+function setPendingDeletes(list) {
+  try { localStorage.setItem('jdmzukan.pendingDeletes', JSON.stringify(list)); } catch { /* 保存できなくても続ける */ }
+}
+
+// 図鑑を変えたあとに呼ぶ。ログインしていれば、少しあとに同期する
+let syncTimer = null;
+function cloudSyncSoon() {
+  if (!cloudReady()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow().catch(() => {}), 300);
+}
+
+// 同期：スマホとサーバーの図鑑を同じにする
+async function syncNow() {
+  if (!cloudReady()) return;
+  if (cloud.syncing) { cloud.again = true; return; }
+  cloud.syncing = true;
+  setSyncStatus('同期中…');
+  try {
+    // 1. 削除をサーバーに伝える
+    const deletes = pendingDeletes();
+    for (const id of [...deletes]) {
+      await callMy('my/delete', { id });
+      setPendingDeletes(pendingDeletes().filter((x) => x !== id));
+    }
+
+    // 2. サーバーとスマホの一覧を比べる
+    const server = (await callMy('my/list')).entries;
+    const serverById = new Map(server.map((s) => [s.id, s]));
+    const local = await dbGetAll();
+    const localServerIds = new Set(local.map((e) => e.serverId).filter(Boolean));
+
+    for (const entry of local) {
+      if (entry.serverId) {
+        const remote = serverById.get(entry.serverId);
+        if (!remote) {
+          // 別のスマホで削除された
+          await dbDelete(entry.id);
+          continue;
+        }
+        if (entry.dirty) {
+          const saved = await callMy('my/save', { id: entry.serverId, data: entryData(entry), spec: entry.spec || null });
+          entry.dirty = false;
+          entry.syncedAt = saved.updatedAt;
+        } else if (remote.updatedAt > (entry.syncedAt || 0)) {
+          // 別のスマホで変えられていたら、こちらに取り込む
+          Object.assign(entry, remote.data, { spec: remote.spec || entry.spec || null, syncedAt: remote.updatedAt });
+        }
+        entry.public = remote.public;
+        await dbPut(entry);
+      } else {
+        // まだバックアップしていない → 写真ごと送る
+        setSyncStatus(`バックアップ中…（${entry.name}）`);
+        const saved = await callMy('my/save', { data: entryData(entry), spec: entry.spec || null, photo: await blobToBase64(entry.photo) });
+        entry.serverId = saved.id;
+        entry.syncedAt = saved.updatedAt;
+        entry.dirty = false;
+        await dbPut(entry);
+      }
+    }
+
+    // 3. サーバーにだけある記録（別のスマホで登録したもの）をスマホに取り込む
+    const skip = new Set(pendingDeletes());
+    for (const remote of server) {
+      if (localServerIds.has(remote.id) || skip.has(remote.id)) continue;
+      setSyncStatus(`図鑑を戻しています…（${remote.data.name}）`);
+      const photo = await callMy('my/photo', { id: remote.id }, true);
+      await dbAdd({
+        ...remote.data,
+        photo,
+        spec: remote.spec || null,
+        serverId: remote.id,
+        syncedAt: remote.updatedAt,
+        dirty: false,
+        public: remote.public,
+      });
+    }
+
+    const count = (await dbGetAll()).length;
+    setSyncStatus(`バックアップ済み（${count}台）`);
+    await renderZukan();
+    if (detailEntry) {
+      const fresh = (await dbGetAll()).find((e) => e.id === detailEntry.id);
+      if (fresh && document.getElementById('screen-detail').classList.contains('is-active')) renderPublish(fresh);
+    }
+  } catch (error) {
+    setSyncStatus(`同期できませんでした：${error.message}`);
+  } finally {
+    cloud.syncing = false;
+    if (cloud.again) {
+      cloud.again = false;
+      syncNow().catch(() => {});
+    }
+  }
+}
+
+function setSyncStatus(text) {
+  cloud.status = text;
+  const el = document.getElementById('sync-status');
+  if (el) el.textContent = text;
+  const el2 = document.getElementById('account-sync');
+  if (el2) el2.textContent = text;
+}
+
+// ログイン状態が変わったとき
+window.addEventListener('jdm-auth-changed', async () => {
+  const user = loggedInUser();
+  // 別の人がログインした（前の人のバックアップ済みの記録は、このスマホから片付ける）
+  let lastUid = '';
+  try { lastUid = localStorage.getItem('jdmzukan.uid') || ''; } catch { /* なくてもよい */ }
+  if (user && lastUid && lastUid !== user.uid) await clearBackedUpEntries();
+  try {
+    if (user) localStorage.setItem('jdmzukan.uid', user.uid);
+  } catch { /* なくてもよい */ }
+
+  cloud.me = null;
+  if (user && user.emailVerified) {
+    try {
+      let nickname = '';
+      try { nickname = localStorage.getItem('jdmzukan.pendingNickname') || ''; } catch { /* なくてもよい */ }
+      cloud.me = await callMy('me', { nickname });
+      try { localStorage.removeItem('jdmzukan.pendingNickname'); } catch { /* なくてもよい */ }
+    } catch (error) {
+      setSyncStatus(`サーバーにつながりませんでした：${error.message}`);
+    }
+  }
+  updateHeaderButton();
+  updateShareBox();
+  renderAccount();
+  if (detailEntry && document.getElementById('screen-detail').classList.contains('is-active')) renderPublish(detailEntry);
+  if (cloudReady()) syncNow();
+  else setSyncStatus(user ? 'メールアドレスの確認が済むと、バックアップが始まります' : 'ログインしていないので、図鑑はこのスマホの中だけにあります');
+});
+
+// バックアップ済みの記録を、このスマホから消す（サーバーには残る）
+async function clearBackedUpEntries() {
+  for (const entry of await dbGetAll()) {
+    if (entry.serverId) await dbDelete(entry.id);
+  }
+  setPendingDeletes([]);
+  await renderZukan();
+}
+
+
+// ===== アカウントの画面 =====
+const accountContent = document.getElementById('account-content');
+let accountMode = 'login'; // 'login' | 'signup' | 'reset'
+let accountNote = '';      // 画面を作り直しても残しておきたいお知らせ
+
+function updateHeaderButton() {
+  const button = document.getElementById('account-button');
+  const user = loggedInUser();
+  button.textContent = !user ? 'ログイン' : (cloud.me ? `${cloud.me.nickname}` : 'アカウント');
+}
+document.getElementById('account-button').addEventListener('click', () => {
+  renderAccount();
+  showScreen('screen-account');
+});
+
+// Firebase のエラーを、分かりやすい日本語にする
+function authErrorText(error) {
+  const messages = {
+    'auth/email-already-in-use': 'そのメールアドレスは、もう登録されています。ログインしてください。',
+    'auth/invalid-email': 'メールアドレスの形がおかしいです。',
+    'auth/weak-password': 'パスワードが弱すぎます。8文字以上で、英字と数字をまぜてください。',
+    'auth/password-does-not-meet-requirements': 'パスワードの条件を満たしていません。8文字以上で、英字と数字をまぜてください。',
+    'auth/invalid-credential': 'メールアドレスかパスワードがちがいます。',
+    'auth/wrong-password': 'パスワードがちがいます。',
+    'auth/user-not-found': 'そのメールアドレスのアカウントはありません。',
+    'auth/too-many-requests': '何度も失敗したので、しばらく待ってからもう一度試してください。',
+    'auth/network-request-failed': 'インターネットにつながりませんでした。',
+    'auth/requires-recent-login': '安全のため、もう一度パスワードを入れてください。',
+  };
+  return messages[error?.code] || `うまくいきませんでした（${error?.code || error?.message || '不明なエラー'}）`;
+}
+
+// 入力欄を作る小さな部品
+function inputField(labelText, type, name, extra = {}) {
+  const label = makeElement('label', '', labelText);
+  const input = document.createElement('input');
+  input.type = type;
+  input.name = name;
+  Object.assign(input, extra);
+  label.appendChild(input);
+  return label;
+}
+function linkButton(text, onClick) {
+  const button = makeElement('button', 'text-button', text);
+  button.type = 'button';
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function renderAccount() {
+  accountContent.innerHTML = '';
+  const state = authState();
+  if (!state.configured) {
+    accountContent.appendChild(makeElement('p', 'hint', 'アカウント機能は準備中です。今はログインしなくても、図鑑はこのスマホの中で使えます。'));
+    return;
+  }
+  if (state.failed) {
+    accountContent.appendChild(makeElement('p', 'hint', 'ログインの仕組みを読み込めませんでした。インターネットにつながっているか確かめて、ページを開き直してください。'));
+    return;
+  }
+  if (!state.ready) {
+    accountContent.appendChild(makeElement('p', 'hint', '読み込み中…'));
+    return;
+  }
+  const user = loggedInUser();
+  if (!user) renderLoggedOut();
+  else if (!user.emailVerified) renderUnverified(user);
+  else renderLoggedIn(user);
+}
+
+// ログインしていないとき：ログイン／新規登録／パスワード再設定
+function renderLoggedOut() {
+  accountContent.appendChild(makeElement('p', 'hint',
+    'ログインしなくても図鑑は使えます。アカウントを作ると、機種変更しても図鑑が残り、他の人に公開することもできます。'));
+  const form = makeElement('form', 'publish-form account-form');
+  const status = makeElement('p', 'hint');
+
+  if (accountMode === 'signup') {
+    form.appendChild(makeElement('h3', '', '新しくアカウントを作る'));
+    form.appendChild(inputField('ニックネーム（公開したときに表示されます。本名は使わない）', 'text', 'nickname', { maxLength: 20, required: true, placeholder: '例：JDM好きの高専生' }));
+    form.appendChild(inputField('メールアドレス', 'email', 'email', { required: true, autocomplete: 'email' }));
+    form.appendChild(inputField('パスワード（8文字以上。英字と数字をまぜる）', 'password', 'password', { required: true, minLength: 8, autocomplete: 'new-password' }));
+    form.appendChild(inputField('パスワード（確認のためもう一度）', 'password', 'password2', { required: true, minLength: 8, autocomplete: 'new-password' }));
+    const terms = makeElement('label', 'check');
+    const termsCheck = document.createElement('input');
+    termsCheck.type = 'checkbox';
+    termsCheck.required = true;
+    terms.appendChild(termsCheck);
+    const termsText = makeElement('span', '');
+    const link = makeElement('a', '', '利用規約とプライバシーポリシー');
+    link.href = 'terms.html';
+    link.target = '_blank';
+    termsText.appendChild(link);
+    termsText.appendChild(document.createTextNode('に同意します'));
+    terms.appendChild(termsText);
+    form.appendChild(terms);
+    const submit = makeElement('button', 'big-button', 'アカウントを作る');
+    submit.type = 'submit';
+    form.appendChild(submit);
+    form.appendChild(status);
+    form.appendChild(linkButton('アカウントを持っている人はこちら（ログイン）', () => { accountMode = 'login'; renderAccount(); }));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const f = (name) => form.elements.namedItem(name).value;
+      if (f('password') !== f('password2')) { status.textContent = '2つのパスワードが同じではありません。'; return; }
+      if (!/[A-Za-z]/.test(f('password')) || !/[0-9]/.test(f('password'))) { status.textContent = 'パスワードは英字と数字をまぜてください。'; return; }
+      submit.disabled = true;
+      status.textContent = '作成中…';
+      try {
+        localStorage.setItem('jdmzukan.pendingNickname', f('nickname').trim());
+      } catch { /* なくてもよい */ }
+      try {
+        await authState().signUp(f('email').trim(), f('password'));
+        // 画面は「確認メールを送りました」に自動で変わる
+      } catch (error) {
+        status.textContent = authErrorText(error);
+        submit.disabled = false;
+      }
+    });
+  } else if (accountMode === 'reset') {
+    form.appendChild(makeElement('h3', '', 'パスワードを忘れたとき'));
+    form.appendChild(makeElement('p', 'hint small', '登録したメールアドレスに、パスワードを決め直すためのメールを送ります。'));
+    form.appendChild(inputField('メールアドレス', 'email', 'email', { required: true, autocomplete: 'email' }));
+    const submit = makeElement('button', 'big-button', '再設定のメールを送る');
+    submit.type = 'submit';
+    form.appendChild(submit);
+    form.appendChild(status);
+    form.appendChild(linkButton('ログインに戻る', () => { accountMode = 'login'; renderAccount(); }));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      try {
+        await authState().resetPassword(form.elements.namedItem('email').value.trim());
+        status.textContent = 'メールを送りました（届かないときは迷惑メールのフォルダも見てください）。';
+      } catch (error) {
+        status.textContent = authErrorText(error);
+        submit.disabled = false;
+      }
+    });
+  } else {
+    form.appendChild(makeElement('h3', '', 'ログイン'));
+    form.appendChild(inputField('メールアドレス', 'email', 'email', { required: true, autocomplete: 'email' }));
+    form.appendChild(inputField('パスワード', 'password', 'password', { required: true, autocomplete: 'current-password' }));
+    const submit = makeElement('button', 'big-button', 'ログイン');
+    submit.type = 'submit';
+    form.appendChild(submit);
+    form.appendChild(status);
+    form.appendChild(linkButton('パスワードを忘れた', () => { accountMode = 'reset'; renderAccount(); }));
+    form.appendChild(linkButton('新しくアカウントを作る', () => { accountMode = 'signup'; renderAccount(); }));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      status.textContent = 'ログイン中…';
+      try {
+        await authState().signIn(form.elements.namedItem('email').value.trim(), form.elements.namedItem('password').value);
+      } catch (error) {
+        status.textContent = authErrorText(error);
+        submit.disabled = false;
+      }
+    });
+  }
+  accountContent.appendChild(form);
+}
+
+// ログインしたが、メールの確認がまだのとき
+function renderUnverified(user) {
+  accountContent.appendChild(makeElement('p', '', `${user.email} に確認メールを送りました。`));
+  accountContent.appendChild(makeElement('p', 'hint',
+    'メールの中のリンクを押してから、下の「確認した」を押してください。届かないときは迷惑メールのフォルダも見てください。'));
+  const status = makeElement('p', 'hint', accountNote);
+  const setNote = (text) => {
+    accountNote = text;
+    status.textContent = text;
+    renderAccount(); // 確認の状態が変わっていれば、画面を切り替える
+  };
+  const row = makeElement('div', 'button-row');
+  const done = makeElement('button', 'small-button is-primary', '確認した');
+  done.addEventListener('click', async () => {
+    status.textContent = '確認中…';
+    try {
+      const fresh = await authState().refresh();
+      setNote(fresh.emailVerified ? '' : 'まだ確認が済んでいないようです。メールのリンクを押しましたか？');
+    } catch (error) {
+      setNote(authErrorText(error));
+    }
+  });
+  const resend = makeElement('button', 'small-button', '確認メールを送り直す');
+  resend.addEventListener('click', async () => {
+    try {
+      await authState().resendVerification();
+      setNote('送り直しました。');
+    } catch (error) {
+      setNote(authErrorText(error));
+    }
+  });
+  row.appendChild(done);
+  row.appendChild(resend);
+  accountContent.appendChild(row);
+  accountContent.appendChild(status);
+  accountContent.appendChild(logoutButton());
+}
+
+// ログインしていて、メールの確認も済んでいるとき
+function renderLoggedIn(user) {
+  const me = cloud.me;
+  accountContent.appendChild(makeElement('p', '', `ログイン中：${user.email}`));
+  if (!me) {
+    accountContent.appendChild(makeElement('p', 'hint', cloud.status || 'サーバーにつないでいます…'));
+    accountContent.appendChild(logoutButton());
+    return;
+  }
+  if (me.banned) accountContent.appendChild(makeElement('p', 'hint', 'このアカウントは、利用規約に反したため公開が停止されています。'));
+
+  // ニックネーム
+  const nickForm = makeElement('form', 'publish-form');
+  nickForm.appendChild(inputField('ニックネーム', 'text', 'nickname', { value: me.nickname, maxLength: 20, required: true }));
+  const nickSave = makeElement('button', 'small-button', 'ニックネームを変える');
+  nickSave.type = 'submit';
+  nickForm.appendChild(nickSave);
+  const nickStatus = makeElement('p', 'hint small');
+  nickForm.appendChild(nickStatus);
+  nickForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+      const data = await callMy('me/nickname', { nickname: nickForm.elements.namedItem('nickname').value });
+      me.nickname = data.nickname;
+      nickStatus.textContent = '変えました（これから公開する分と、公開図鑑の名前が変わります）。';
+      updateHeaderButton();
+      updateShareBox();
+    } catch (error) {
+      nickStatus.textContent = error.message;
+    }
+  });
+  accountContent.appendChild(nickForm);
+
+  // バックアップ
+  accountContent.appendChild(makeElement('h3', 'section-title', 'バックアップ'));
+  accountContent.appendChild(makeElement('p', 'hint small',
+    `図鑑はサーバーにも保存され、別のスマホでログインすると戻ります（1人${me.maxEntries}台まで）。`));
+  const sync = makeElement('p', 'hint');
+  sync.id = 'account-sync';
+  sync.textContent = cloud.status;
+  accountContent.appendChild(sync);
+  const syncButton = makeElement('button', 'small-button', '今すぐ同期する');
+  syncButton.addEventListener('click', () => syncNow());
+  accountContent.appendChild(syncButton);
+
+  // 公開図鑑のリンク
+  accountContent.appendChild(makeElement('h3', 'section-title', 'あなたの公開図鑑'));
+  const link = makeElement('a', '', shareUrl(me.publicId));
+  link.href = shareUrl(me.publicId);
+  accountContent.appendChild(link);
+
+  accountContent.appendChild(logoutButton());
+
+  // アカウントの削除
+  const del = makeElement('details', 'account-box');
+  del.appendChild(makeElement('summary', '', 'アカウントを削除する'));
+  del.appendChild(makeElement('p', 'hint small',
+    'サーバーに保存した図鑑・写真・公開した投稿と、アカウント（メールアドレスとパスワード）をすべて削除します。元に戻せません。このスマホの中の図鑑は残ります。'));
+  const delForm = makeElement('form', 'publish-form');
+  delForm.appendChild(inputField('確認のため、パスワードを入れてください', 'password', 'password', { required: true, autocomplete: 'current-password' }));
+  const delButton = makeElement('button', 'small-button danger', 'アカウントを削除する');
+  delButton.type = 'submit';
+  delForm.appendChild(delButton);
+  const delStatus = makeElement('p', 'hint');
+  delForm.appendChild(delStatus);
+  delForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!window.confirm('本当にアカウントを削除しますか？サーバーの図鑑と公開した投稿がすべて消えます。')) return;
+    delButton.disabled = true;
+    delStatus.textContent = '削除中…';
+    try {
+      await authState().reauth(delForm.elements.namedItem('password').value); // 本人確認
+      await callMy('my/delete-account');
+      // このスマホの記録から、サーバーの印を外す（スマホの中の図鑑は残す）
+      for (const entry of await dbGetAll()) {
+        delete entry.serverId;
+        delete entry.public;
+        delete entry.syncedAt;
+        entry.dirty = false;
+        await dbPut(entry);
+      }
+      setPendingDeletes([]);
+      await authState().deleteUser();
+      try { localStorage.removeItem('jdmzukan.uid'); } catch { /* なくてもよい */ }
+      accountMode = 'login';
+      window.alert('アカウントを削除しました。');
+    } catch (error) {
+      delStatus.textContent = authErrorText(error);
+      delButton.disabled = false;
+    }
+  });
+  del.appendChild(delForm);
+  accountContent.appendChild(del);
+}
+
+function logoutButton() {
+  const button = makeElement('button', 'small-button logout-button', 'ログアウト');
+  button.addEventListener('click', async () => {
+    const unsynced = (await dbGetAll()).filter((e) => !e.serverId || e.dirty).length;
+    const message = unsynced > 0
+      ? `まだバックアップされていない記録が${unsynced}台あります。ログアウトしても、それらはこのスマホに残ります。ログアウトしますか？`
+      : 'ログアウトします。バックアップ済みの図鑑は、このスマホからは消えます（もう一度ログインすると戻ります）。よろしいですか？';
+    if (!window.confirm(message)) return;
+    await clearBackedUpEntries();
+    try { localStorage.removeItem('jdmzukan.uid'); } catch { /* なくてもよい */ }
+    await authState().signOut();
+  });
+  return button;
+}
+
+
+// ===== 公開（図鑑の詳しいページの「公開」欄）=====
 const PREFECTURES = ['北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県', '茨城県', '栃木県', '群馬県',
   '埼玉県', '千葉県', '東京都', '神奈川県', '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県',
   '静岡県', '愛知県', '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県', '鳥取県', '島根県',
   '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県',
   '大分県', '宮崎県', '鹿児島県', '沖縄県'];
 const publishArea = document.getElementById('publish-area');
-let justCreatedAccount = false; // 今、初めて公開した（公開IDと鍵ができた）ところか
 
-// 公開ID・鍵・ニックネームを、このブラウザに保存・読み出しする（使えないブラウザでも止まらないように）
-function loadAccount() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('jdmzukan.account') || 'null');
-    return saved && saved.userId && saved.token ? saved : null;
-  } catch {
-    return null;
-  }
-}
-function saveAccount(account) {
-  try {
-    localStorage.setItem('jdmzukan.account', JSON.stringify(account));
-  } catch {
-    showError('公開用の鍵をこのブラウザに保存できませんでした（プライベートブラウズでは保存できません）');
-  }
+function shareUrl(publicId) {
+  return `${location.origin}${location.pathname}?u=${publicId}`;
 }
 
-// 公開図鑑のリンク（今開いているページのアドレス ＋ ?u=公開ID）
-function shareUrl(userId) {
-  return `${location.origin}${location.pathname}?u=${userId}`;
-}
-
-// 図鑑タブの「あなたの公開図鑑」欄を更新する
+// 図鑑タブの「あなたの公開図鑑」欄
 function updateShareBox() {
-  const account = loadAccount();
   const box = document.getElementById('share-box');
-  box.hidden = !account;
-  if (!account) return;
-  document.getElementById('share-name').textContent = account.nickname || '';
-  document.getElementById('share-url').value = shareUrl(account.userId);
+  box.hidden = !cloudReady();
+  if (!cloudReady()) return;
+  document.getElementById('share-name').textContent = cloud.me.nickname;
+  document.getElementById('share-url').value = shareUrl(cloud.me.publicId);
 }
-
 document.getElementById('share-copy').addEventListener('click', async () => {
   const url = document.getElementById('share-url').value;
   try {
     await navigator.clipboard.writeText(url);
     document.getElementById('share-copy').textContent = 'コピーしました';
   } catch {
-    document.getElementById('share-url').select(); // コピーできないブラウザでは、選んだ状態にする
+    document.getElementById('share-url').select();
   }
 });
 document.getElementById('share-open').addEventListener('click', () => {
   location.href = document.getElementById('share-url').value;
 });
 
-// 詳しいページの「公開」欄を作る
 function renderPublish(entry) {
   publishArea.innerHTML = '';
+  if (!cloudReady()) {
+    publishArea.appendChild(makeElement('p', 'hint', '公開するには、アカウントを作ってログインしてください（メールアドレスの確認まで必要です）。'));
+    const go = makeElement('button', 'small-button', 'ログイン・新規登録');
+    go.addEventListener('click', () => { renderAccount(); showScreen('screen-account'); });
+    publishArea.appendChild(go);
+    return;
+  }
   if (entry.public) {
-    // すでに公開している
-    const when = new Date(entry.public.publishAt);
-    const shown = Date.now() >= entry.public.publishAt;
-    publishArea.appendChild(makeElement('span', 'public-badge', shown ? '公開中' : '公開待ち'));
-    publishArea.appendChild(makeElement('p', 'hint', shown
-      ? `公開図鑑に表示されています（${formatDate(when.toISOString())}から）。`
-      : `${when.getMonth() + 1}月${when.getDate()}日 ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')} から公開図鑑に表示されます。`));
+    const p = entry.public;
+    const shown = Date.now() >= p.publishAt;
+    publishArea.appendChild(makeElement('span', 'public-badge', p.hidden ? '非表示（運営者が確認中）' : (shown ? '公開中' : '公開待ち')));
+    const when = new Date(p.publishAt);
+    publishArea.appendChild(makeElement('p', 'hint', p.hidden
+      ? '通報があったため、運営者が確認するまで表示されません。'
+      : (shown ? 'みんなの投稿と公開図鑑に表示されています。'
+        : `${when.getMonth() + 1}月${when.getDate()}日 ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')} から表示されます。`)));
     const stop = makeElement('button', 'small-button', '公開をやめる');
     stop.addEventListener('click', () => unpublishEntry(entry));
     publishArea.appendChild(stop);
-    if (justCreatedAccount) {
-      justCreatedAccount = false;
-      publishArea.appendChild(makeHandoverBox(loadAccount(), true));
-    }
     return;
   }
-  // まだ公開していない：公開するボタン → 押すとフォームを出す
-  publishArea.appendChild(makeElement('p', 'hint', 'この記録はあなたのスマホの中だけにあります。'));
+  publishArea.appendChild(makeElement('p', 'hint', 'この記録は公開していません（あなただけが見られます）。'));
   const open = makeElement('button', 'small-button', 'この記録を公開する');
   open.addEventListener('click', () => showPublishForm(entry));
   publishArea.appendChild(open);
 }
 
-// 公開するときのフォーム
 function showPublishForm(entry) {
-  const account = loadAccount();
   publishArea.innerHTML = '';
   const form = makeElement('form', 'publish-form');
 
-  // ニックネーム（初めてのときだけ）
-  if (!account) {
-    const label = makeElement('label', '', 'ニックネーム（公開図鑑に表示されます。本名は使わない）');
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.name = 'nickname';
-    input.maxLength = 20;
-    input.placeholder = '例：JDM好きの高専生';
-    label.appendChild(input);
-    form.appendChild(label);
-  }
-
-  // 都道府県（初期設定は「公開しない」）
   const prefLabel = makeElement('label', '', '見た場所（都道府県まで）');
   const select = document.createElement('select');
   select.name = 'prefecture';
@@ -1117,7 +1612,6 @@ function showPublishForm(entry) {
   prefLabel.appendChild(select);
   form.appendChild(prefLabel);
 
-  // メモを公開するか（初期設定は公開しない）
   const memoLabel = makeElement('label', 'check');
   const memoCheck = document.createElement('input');
   memoCheck.type = 'checkbox';
@@ -1126,7 +1620,6 @@ function showPublishForm(entry) {
   memoLabel.appendChild(makeElement('span', '', 'メモも公開する（個人が特定できることは書かない）'));
   form.appendChild(memoLabel);
 
-  // 確認（チェックしないと公開できない）
   const okLabel = makeElement('label', 'check');
   const okCheck = document.createElement('input');
   okCheck.type = 'checkbox';
@@ -1137,24 +1630,8 @@ function showPublishForm(entry) {
     '写真のナンバーがぼかされていて、人の顔や家が分かるものが写っていないことを確認しました'));
   form.appendChild(okLabel);
 
-  // 利用規約とプライバシーポリシーへの同意（チェックしないと公開できない）
-  const termsLabel = makeElement('label', 'check');
-  const termsCheck = document.createElement('input');
-  termsCheck.type = 'checkbox';
-  termsCheck.name = 'agreed';
-  termsCheck.required = true;
-  termsLabel.appendChild(termsCheck);
-  const termsText = makeElement('span', '');
-  const termsLink = makeElement('a', '', '利用規約とプライバシーポリシー');
-  termsLink.href = 'terms.html';
-  termsLink.target = '_blank';
-  termsText.appendChild(termsLink);
-  termsText.appendChild(document.createTextNode('に同意します'));
-  termsLabel.appendChild(termsText);
-  form.appendChild(termsLabel);
-
   form.appendChild(makeElement('p', 'hint small',
-    '公開した車は24時間後に、リンクを知っている人だけが見られるようになります。「公開をやめる」でいつでも消せます。'));
+    `「${cloud.me.nickname}」の名前で公開されます。表示は24時間後からです。「公開をやめる」でいつでも消せます。`));
 
   const row = makeElement('div', 'button-row');
   const cancel = makeElement('button', 'small-button', 'やめる');
@@ -1173,33 +1650,17 @@ function showPublishForm(entry) {
     submit.disabled = true;
     status.textContent = '送信中…';
     try {
-      const nicknameInput = form.elements.namedItem('nickname');
-      const body = {
-        userId: account?.userId,
-        token: account?.token,
-        nickname: nicknameInput ? nicknameInput.value : undefined,
-        photo: await blobToBase64(entry.photo),
-        entry: {
-          maker: entry.maker,
-          name: stripMaker(entry.maker, entry.name),
-          model_code: entry.model_code,
-          period: entry.period,
-          years: entry.years,
-          prefecture: select.value,
-          memo: memoCheck.checked ? entry.memo : '',
-        },
-      };
-      const data = await postJson('publish', body);
-      // 初めての公開なら、もらった公開IDと鍵を保存する
-      if (data.token) {
-        saveAccount({ userId: data.userId, token: data.token, nickname: data.nickname });
-        justCreatedAccount = true; // 引き継ぎコードのメモをお願いする
+      // まだバックアップしていなければ、先にサーバーへ送る
+      if (!entry.serverId) {
+        const saved = await callMy('my/save', { data: entryData(entry), spec: entry.spec || null, photo: await blobToBase64(entry.photo) });
+        entry.serverId = saved.id;
+        entry.syncedAt = saved.updatedAt;
+        entry.dirty = false;
       }
-      entry.public = { userId: data.userId, entryId: data.entryId, publishAt: data.publishAt };
+      const data = await callMy('my/publish', { id: entry.serverId, prefecture: select.value, withMemo: memoCheck.checked });
+      entry.public = { publishAt: data.publishAt, prefecture: select.value, withMemo: memoCheck.checked, hidden: false };
       await dbPut(entry);
       renderPublish(entry);
-      updateShareBox();
-      renderAccountArea();
     } catch (error) {
       status.textContent = `公開できませんでした：${error.message}`;
       submit.disabled = false;
@@ -1208,16 +1669,10 @@ function showPublishForm(entry) {
   publishArea.appendChild(form);
 }
 
-// 公開をやめる
 async function unpublishEntry(entry) {
-  const account = loadAccount();
-  if (!account) {
-    showError('公開用の鍵がこのブラウザに見つかりません。公開をやめられません。');
-    return;
-  }
-  if (!window.confirm('この記録の公開をやめます。公開図鑑から消えます。よろしいですか？')) return;
+  if (!window.confirm('この記録の公開をやめます。みんなの投稿と公開図鑑から消えます（あなたの図鑑には残ります）。よろしいですか？')) return;
   try {
-    await postJson('unpublish', { userId: account.userId, token: account.token, entryId: entry.public.entryId });
+    await callMy('my/unpublish', { id: entry.serverId });
     delete entry.public;
     await dbPut(entry);
     renderPublish(entry);
@@ -1226,63 +1681,37 @@ async function unpublishEntry(entry) {
   }
 }
 
-// 中継サーバーにJSONを送って、答えのJSONを受け取る関数
-async function postJson(path, body) {
-  const response = await fetch(new URL(path, WORKER_URL), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
-  return data;
-}
-
-// 写真（Blob）を、送れる文字列（Base64）に変える関数
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]); // 「data:image/jpeg;base64,」の後ろだけ使う
-    reader.onerror = () => reject(new Error('写真を読み込めませんでした'));
-    reader.readAsDataURL(blob);
-  });
-}
-
 
 // ===== 他の人の公開図鑑を見る（アドレスに ?u=公開ID が付いているとき）=====
 const viewUserId = new URLSearchParams(location.search).get('u');
-if (viewUserId) {
-  showPublicZukan(viewUserId);
-}
+if (viewUserId) showPublicZukan(viewUserId);
 
-async function showPublicZukan(userId) {
+async function showPublicZukan(publicId) {
   showScreen('screen-public');
   const title = document.getElementById('public-title');
   const status = document.getElementById('public-status');
   const list = document.getElementById('public-list');
   status.textContent = '読み込み中…';
   try {
-    const response = await fetch(new URL(`u/${encodeURIComponent(userId)}`, WORKER_URL));
+    const response = await fetch(new URL(`u/${encodeURIComponent(publicId)}`, WORKER_URL));
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(data?.error || '図鑑が見つかりません');
     title.textContent = `${data.nickname}さんの図鑑`;
-    status.textContent = data.entries.length > 0
-      ? `${data.entries.length}台が公開されています。`
-      : 'まだ表示できる車がありません（公開してから24時間後に表示されます）。';
+    status.textContent = data.entries.length > 0 ? `${data.entries.length}台が公開されています。` : 'まだ表示できる車がありません。';
     list.innerHTML = '';
     data.entries.forEach((record) => {
       const card = makeElement('li', 'zukan-card');
       const img = document.createElement('img');
       img.alt = record.name;
       img.loading = 'lazy';
-      img.src = new URL(`photo/${userId}/${record.id}`, WORKER_URL).toString();
+      img.src = photoUrlOf(record.id);
       card.appendChild(img);
       const text = makeElement('div', 'card-text');
       text.appendChild(makeElement('div', 'card-name', record.name));
       text.appendChild(makeElement('div', '', record.maker));
       if (record.prefecture) text.appendChild(makeElement('div', '', record.prefecture));
       card.appendChild(text);
-      card.addEventListener('click', () => openPost(userId, record.id, { ...record, userId }, 'screen-public'));
+      card.addEventListener('click', () => openPost(record.id, record, 'screen-public'));
       list.appendChild(card);
     });
   } catch (error) {
@@ -1291,21 +1720,21 @@ async function showPublicZukan(userId) {
   }
 }
 
+
 // ===== 投稿1件の詳しい画面（みんなの投稿・公開図鑑から開く）=====
 const postContent = document.getElementById('post-content');
 const reportForm = document.getElementById('report-form');
 const reportOpen = document.getElementById('report-open');
 const reportStatus = document.getElementById('report-status');
-let currentPost = null;        // 今見ている投稿 { userId, entryId }
-let postReturnScreen = 'screen-feed'; // 「戻る」で帰る画面
+let currentPostId = null;
+let postReturnScreen = 'screen-feed';
 
-function photoUrlOf(userId, entryId) {
-  return new URL(`photo/${userId}/${entryId}`, WORKER_URL).toString();
+function photoUrlOf(entryId) {
+  return new URL(`photo/${entryId}`, WORKER_URL).toString();
 }
 
-// summary：すでに手元にある情報（一覧に出ていた分）。先にそれで表示して、続きをサーバーから読む
-async function openPost(userId, entryId, summary, fromScreen) {
-  currentPost = { userId, entryId };
+async function openPost(entryId, summary, fromScreen) {
+  currentPostId = entryId;
   postReturnScreen = fromScreen;
   reportForm.hidden = true;
   reportForm.reset();
@@ -1315,9 +1744,9 @@ async function openPost(userId, entryId, summary, fromScreen) {
   showScreen('screen-post');
   window.scrollTo(0, 0);
   try {
-    const response = await fetch(new URL(`e/${userId}/${entryId}`, WORKER_URL));
+    const response = await fetch(new URL(`e/${entryId}`, WORKER_URL));
     const data = await response.json().catch(() => null);
-    if (currentPost?.entryId !== entryId) return; // 読み込み中に別の投稿を開いた
+    if (currentPostId !== entryId) return;
     if (!response.ok || !data) {
       postContent.innerHTML = '';
       postContent.appendChild(makeElement('p', 'hint', data?.error || 'この投稿は見られなくなりました。'));
@@ -1335,16 +1764,14 @@ function renderPost(record) {
   const img = document.createElement('img');
   img.className = 'result-photo';
   img.alt = record.name;
-  img.src = photoUrlOf(record.userId, record.id);
+  img.src = photoUrlOf(record.id);
   postContent.appendChild(img);
   postContent.appendChild(makeElement('h2', 'detail-title', fullName(record.maker, record.name)));
-
   const by = makeElement('p', 'hint');
   const userLink = makeElement('a', '', `${record.nickname || '名無しの車好き'}さんの図鑑を見る`);
-  userLink.href = `${location.pathname}?u=${record.userId}`;
+  userLink.href = `${location.pathname}?u=${record.publicId}`;
   by.appendChild(userLink);
   postContent.appendChild(by);
-
   const rows = [
     ['型式', record.model_code || '—'],
     ['前期・中期・後期', record.period || '不明'],
@@ -1382,18 +1809,14 @@ reportForm.addEventListener('submit', async (event) => {
   reportStatus.textContent = '送信中…';
   try {
     const data = await postJson('report', {
-      userId: currentPost.userId,
-      entryId: currentPost.entryId,
+      entryId: currentPostId,
       reason: reportForm.elements.namedItem('reason').value,
       comment: reportForm.elements.namedItem('comment').value,
     });
     reportStatus.textContent = data.hidden
       ? '通報しました。この投稿は非表示になりました。運営者が確認します。'
       : '通報しました。運営者が確認します。ご協力ありがとうございます。';
-    if (data.hidden) {
-      // みんなの一覧からも消しておく
-      document.querySelectorAll(`[data-post="${currentPost.userId}/${currentPost.entryId}"]`).forEach((el) => el.remove());
-    }
+    if (data.hidden) document.querySelectorAll(`[data-post="${currentPostId}"]`).forEach((el) => el.remove());
   } catch (error) {
     reportStatus.textContent = `送れませんでした：${error.message}`;
     submit.disabled = false;
@@ -1416,26 +1839,30 @@ function timeAgo(ms) {
 // ===== みんなの投稿（新しい順。下までスクロールすると続きを読み込む）=====
 const feedList = document.getElementById('feed-list');
 const feedStatus = document.getElementById('feed-status');
-const feed = { nextOffset: 0, loading: false, started: false };
+const feed = { next: '', loading: false, started: false, done: false };
 
 async function loadFeed(reset) {
   if (feed.loading) return;
   if (reset) {
-    feed.nextOffset = 0;
+    feed.next = '';
+    feed.done = false;
     feedList.innerHTML = '';
   }
-  if (feed.nextOffset === null) return; // もう続きはない
+  if (feed.done) return;
   feed.loading = true;
   feed.started = true;
   feedStatus.textContent = '読み込み中…';
   try {
-    const response = await fetch(new URL(`feed?offset=${feed.nextOffset}`, WORKER_URL));
+    const url = new URL('feed', WORKER_URL);
+    if (feed.next) url.searchParams.set('before', feed.next);
+    const response = await fetch(url);
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
     data.items.forEach((item) => feedList.appendChild(makeFeedCard(item)));
-    feed.nextOffset = data.nextOffset;
+    feed.next = data.next;
+    feed.done = !data.next;
     if (feedList.children.length === 0) feedStatus.textContent = 'まだ投稿がありません。図鑑から車を公開してみましょう（24時間後にここに出ます）。';
-    else feedStatus.textContent = feed.nextOffset === null ? 'ここまでです' : '';
+    else feedStatus.textContent = feed.done ? 'ここまでです' : '';
   } catch (error) {
     feedStatus.textContent = `読み込めませんでした：${error.message}`;
   } finally {
@@ -1445,187 +1872,42 @@ async function loadFeed(reset) {
 
 function makeFeedCard(item) {
   const card = makeElement('li', 'feed-card');
-  card.dataset.post = `${item.userId}/${item.id}`;
-
+  card.dataset.post = item.id;
   const head = makeElement('div', 'feed-card-head');
   const who = makeElement('a', 'feed-user', item.nickname || '名無しの車好き');
-  who.href = `${location.pathname}?u=${item.userId}`;
+  who.href = `${location.pathname}?u=${item.publicId}`;
   head.appendChild(who);
-  head.appendChild(makeElement('span', 'feed-meta',
-    [item.prefecture, timeAgo(item.publishAt)].filter(Boolean).join('・')));
+  head.appendChild(makeElement('span', 'feed-meta', [item.prefecture, timeAgo(item.publishAt)].filter(Boolean).join('・')));
   card.appendChild(head);
-
   const img = document.createElement('img');
   img.className = 'feed-photo';
   img.alt = item.name;
   img.loading = 'lazy';
-  img.src = photoUrlOf(item.userId, item.id);
+  img.src = photoUrlOf(item.id);
   card.appendChild(img);
-
-  card.appendChild(makeElement('div', 'feed-name', fullName(item.maker, item.name)));
+  const name = makeElement('div', 'feed-name', fullName(item.maker, item.name));
+  card.appendChild(name);
   const sub = [item.model_code, item.period !== '不明' ? item.period : ''].filter(Boolean).join('・');
   if (sub) card.appendChild(makeElement('div', 'feed-sub', sub));
-
-  const open = () => openPost(item.userId, item.id, item, 'screen-feed');
+  const open = () => openPost(item.id, item, 'screen-feed');
   img.addEventListener('click', open);
-  card.querySelector('.feed-name').addEventListener('click', open);
+  name.addEventListener('click', open);
   return card;
 }
 
-// 「みんな」タブを初めて開いたときに読み込む
 document.querySelector('.tab[data-screen="screen-feed"]').addEventListener('click', () => {
   if (!feed.started) loadFeed(true);
 });
 document.getElementById('feed-reload').addEventListener('click', () => loadFeed(true));
-
-// 一番下（feedStatus）が画面に見えたら、続きを読み込む
 if ('IntersectionObserver' in window) {
   new IntersectionObserver((items) => {
     const visible = items.some((i) => i.isIntersecting);
     const onFeed = document.getElementById('screen-feed').classList.contains('is-active');
-    if (visible && onFeed && feed.started && feed.nextOffset !== null) loadFeed(false);
+    if (visible && onFeed && feed.started && !feed.done) loadFeed(false);
   }, { rootMargin: '400px' }).observe(feedStatus);
 }
 
-
-// ===== 公開の引き継ぎ・公開中の記録の管理 =====
-// 引き継ぎコード ＝「公開ID-鍵」。別のスマホやブラウザに入力すると、同じ公開図鑑を続けて使える。
-const accountArea = document.getElementById('account-area');
-
-function handoverCode(account) {
-  return `${account.userId}-${account.token}`;
-}
-
-// 引き継ぎコードを見せる箱。first が true なら「必ずメモして」と強く案内する
-function makeHandoverBox(account, first) {
-  const box = makeElement('div', 'handover-box');
-  box.appendChild(makeElement('p', '', first
-    ? '初めての公開ありがとうございます。下の「引き継ぎコード」を必ずメモしてください。'
-    : 'あなたの引き継ぎコード'));
-  box.appendChild(makeElement('p', 'hint small',
-    'スマホを変えたり、ブラウザのデータを消したりしても、このコードがあれば公開をやめたり続けたりできます。コードを知っている人はあなたの投稿を消せるので、他の人には見せないでください。'));
-  const input = document.createElement('input');
-  input.className = 'share-url';
-  input.readOnly = true;
-  input.value = handoverCode(account);
-  box.appendChild(input);
-  const copy = makeElement('button', 'small-button', 'コードをコピー');
-  copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(input.value);
-      copy.textContent = 'コピーしました';
-    } catch {
-      input.select();
-    }
-  });
-  box.appendChild(copy);
-  return box;
-}
-
-function renderAccountArea() {
-  accountArea.innerHTML = '';
-  const account = loadAccount();
-
-  if (account) {
-    accountArea.appendChild(makeElement('p', '', `公開中のニックネーム：${account.nickname || ''}`));
-    const show = makeElement('button', 'small-button', '引き継ぎコードを表示');
-    show.addEventListener('click', () => {
-      show.replaceWith(makeHandoverBox(account, false));
-    });
-    accountArea.appendChild(show);
-
-    const manage = makeElement('button', 'small-button', '公開中の記録を見る');
-    const list = makeElement('ul', 'mine-list');
-    manage.addEventListener('click', () => loadMine(account, list, manage));
-    accountArea.appendChild(manage);
-    accountArea.appendChild(list);
-  }
-
-  // 引き継ぎコードの入力（別のスマホから引き継ぐとき）
-  const form = makeElement('form', 'publish-form handover-form');
-  const label = makeElement('label', '', '引き継ぎコードを入力（別のスマホ・ブラウザから引き継ぐとき）');
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.name = 'code';
-  input.autocomplete = 'off';
-  input.placeholder = '例：abcd123456-xxxxxxxx…';
-  label.appendChild(input);
-  form.appendChild(label);
-  const submit = makeElement('button', 'small-button', '引き継ぐ');
-  submit.type = 'submit';
-  form.appendChild(submit);
-  const status = makeElement('p', 'hint');
-  form.appendChild(status);
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const match = input.value.trim().match(/^([a-z0-9]{6,20})-([a-z0-9]{16,64})$/);
-    if (!match) {
-      status.textContent = 'コードの形がちがいます。コピーしたものをそのまま貼り付けてください。';
-      return;
-    }
-    const [, userId, token] = match;
-    const current = loadAccount();
-    if (current && current.userId !== userId
-      && !window.confirm('このブラウザで使っている公開IDを、入力したコードのものに切り替えます。今の公開IDの引き継ぎコードをメモしていないと、今の公開IDの投稿は消せなくなります。よろしいですか？')) return;
-    status.textContent = '確認中…';
-    try {
-      const data = await postJson('mine', { userId, token });
-      saveAccount({ userId, token, nickname: data.nickname });
-      updateShareBox();
-      renderAccountArea();
-      accountArea.appendChild(makeElement('p', 'hint', `引き継ぎました（${data.nickname}さん、公開中 ${data.entries.length}台）。`));
-    } catch (error) {
-      status.textContent = `引き継げませんでした：${error.message}`;
-    }
-  });
-  accountArea.appendChild(form);
-}
-
-// 公開中の記録（公開待ち・非表示も含む）を一覧にして、ここから公開をやめられるようにする
-async function loadMine(account, list, button) {
-  button.disabled = true;
-  list.innerHTML = '';
-  list.appendChild(makeElement('li', 'hint', '読み込み中…'));
-  try {
-    const data = await postJson('mine', { userId: account.userId, token: account.token });
-    list.innerHTML = '';
-    if (data.banned) list.appendChild(makeElement('li', 'hint', 'この公開IDは利用停止されています。'));
-    if (data.entries.length === 0) list.appendChild(makeElement('li', 'hint', '公開中の記録はありません。'));
-    data.entries.forEach((record) => {
-      const li = makeElement('li', 'mine-row');
-      const state = record.hidden ? '非表示（運営者が確認中）' : (record.publishAt > Date.now() ? '公開待ち' : '公開中');
-      li.appendChild(makeElement('span', '', `${fullName(record.maker, record.name)}（${state}）`));
-      const stop = makeElement('button', 'small-button', '公開をやめる');
-      stop.addEventListener('click', async () => {
-        if (!window.confirm(`「${fullName(record.maker, record.name)}」の公開をやめます。よろしいですか？`)) return;
-        try {
-          await postJson('unpublish', { userId: account.userId, token: account.token, entryId: record.id });
-          await forgetPublicMark(record.id);
-          li.remove();
-        } catch (error) {
-          showError(`公開をやめられませんでした：${error.message}`);
-        }
-      });
-      li.appendChild(stop);
-      list.appendChild(li);
-    });
-  } catch (error) {
-    list.innerHTML = '';
-    list.appendChild(makeElement('li', 'hint', `読み込めませんでした：${error.message}`));
-  } finally {
-    button.disabled = false;
-  }
-}
-
-// このスマホの図鑑の中で、その公開記録に対応するものがあれば「公開中」の印を消す
-async function forgetPublicMark(publicEntryId) {
-  const entries = await dbGetAll();
-  for (const entry of entries) {
-    if (entry.public && entry.public.entryId === publicEntryId) {
-      delete entry.public;
-      await dbPut(entry);
-    }
-  }
-}
-
-renderAccountArea();
+// 最初の表示
+updateHeaderButton();
+renderAccount();
+setSyncStatus('ログインしていないので、図鑑はこのスマホの中だけにあります');
