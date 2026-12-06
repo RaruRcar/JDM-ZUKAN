@@ -5,7 +5,8 @@
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  /* 本文は端末に入っているゴシック体（読み込みが要らず、小さい字でも読みやすい）。明朝は見出しの「車図鑑」だけ */
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
   background: #111418;
   color: #f2f2f2;
   padding-bottom: 72px; /* 下のタブに中身が隠れないようにする */
@@ -63,8 +64,8 @@ main {
 /* 2つ目のボタンは、枠線だけの控えめな見た目にする */
 .big-button.is-secondary {
   background: none;
-  border: 2px solid #e63946;
-  color: #e63946;
+  border: 2px solid #3a414b; /* 赤は使わず、灰色の枠にする（赤は一番大事なボタンだけ） */
+  color: #f2f2f2;
 }
 
 /* エラー表示（画面下のタブの上に赤く出す） */
@@ -193,7 +194,7 @@ button.big-button:disabled {
 
 .conf-bar > div {
   height: 100%;
-  background: #e63946;
+  background: #c9d1d9;
 }
 
 .badge {
@@ -304,8 +305,7 @@ button.big-button:disabled {
 
 .small-button.danger {
   width: 100%;
-  border-color: #e63946;
-  color: #e63946;
+  color: #ff8a92; /* 消す・通報するボタンだけは「危ない操作」と分かるよう、文字を赤みにする（枠は灰色） */
 }
 
 /* 2つ並んだ大きいボタンの間をあける */
@@ -354,7 +354,7 @@ button.big-button:disabled {
   font-size: 16px;
   margin: 24px 0 8px;
   padding-left: 8px;
-  border-left: 4px solid #e63946; /* 見出しの左に赤い線 */
+  border-left: 4px solid #3a414b; /* 見出しの左の線は灰色（赤は大事なところだけ） */
 }
 
 .spec-area {
@@ -672,7 +672,7 @@ a {
 
 .doc-page h2 {
   margin-top: 32px;
-  border-left: 4px solid #e63946;
+  border-left: 4px solid #3a414b;
   padding-left: 8px;
 }
 
@@ -1058,7 +1058,7 @@ body.menu-open { overflow: hidden; }
   font-weight: bold;
   box-shadow: none;
 }
-.tab.is-active svg { stroke: var(--red); stroke-width: 2.1; }
+.tab.is-active svg { stroke: var(--text); stroke-width: 2.2; } /* 今いるタブは白く太く（赤は撮影ボタンだけ） */
 
 /* 中央の撮影ボタン：ほかより大きく、少し上に飛び出す。親指で一番押しやすい場所 */
 .tab-camera { overflow: visible; }
@@ -1107,7 +1107,7 @@ body.menu-open { overflow: hidden; }
   border: 1px solid var(--line);
   border-radius: 12px;
 }
-.notice-item.is-new { border-left: 4px solid var(--red); }
+.notice-item.is-new { border-left: 4px solid #c9d1d9; }
 .notice-text { margin: 0 0 4px; line-height: 1.6; }
 .notice-time { margin: 0 0 8px; font-size: 12px; color: var(--sub); }
 
@@ -1116,4 +1116,126 @@ body.menu-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .side-menu { animation: none; }
   .camera-circle { transition: none; }
+}
+
+/* ===== v0.18：撮影を段階ごとに分ける・赤を絞る・数字の桁をそろえる・短いお知らせ ===== */
+
+/* 数字の幅をそろえる（tabular-nums）。表や点数を縦に並べたとき、桁の位置がずれないので比べやすい */
+.spec-table td,
+.detail-table td,
+.count,
+.count-badge,
+.profile-stats,
+.notice-time,
+.conf-bar + *,
+.cand-head,
+.radar text,
+.spec-editor input[type=number],
+#photo-info,
+#result-usage {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 上の「1 撮る ― 2 ぼかす ― 3 登録」 */
+.stepper {
+  display: flex;
+  gap: 6px;
+  list-style: none;
+  margin: 4px 0 12px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--sub);
+}
+.stepper li {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 0 8px;
+  border-bottom: 2px solid var(--line);
+}
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid #3a414b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.stepper li.is-done { color: #c9d1d9; border-bottom-color: #5b6470; }
+.stepper li.is-done .step-num { background: #3a414b; border-color: #3a414b; color: var(--text); }
+.stepper li.is-current { color: var(--text); font-weight: bold; border-bottom-color: var(--text); }
+.stepper li.is-current .step-num { background: var(--text); border-color: var(--text); color: var(--bg); }
+
+/* 次に押すボタンを、画面の下（タブのすぐ上）に固定する */
+.action-bar {
+  position: sticky;
+  bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom));
+  z-index: 10;
+  display: flex;
+  gap: 10px;
+  margin: 16px -16px 0;
+  /* 下の余白を多めにとって、上に飛び出した撮影ボタンとかぶらないようにする */
+  padding: 12px 16px 36px;
+  background: rgba(17, 20, 24, 0.94);
+  border-top: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.action-bar[hidden] { display: none; }
+.action-bar .big-button {
+  flex: 1;
+  margin: 0;
+  min-height: 52px;
+  padding: 14px 8px;
+  font-size: 17px;
+}
+.action-bar .big-button:disabled { opacity: 0.45; }
+/* 撮影の段階2・3では、撮影ボタンが下のボタンと重ならないよう、少し余白をとる */
+#screen-camera[data-stage="blur"],
+#screen-camera[data-stage="choose"] { padding-bottom: 8px; }
+/* 登録フォームでは、ボタンが入力欄の下に入っても余白が残るようにする */
+.register-form .action-bar { margin-top: 20px; }
+/* 登録画面の写真は確認用なので、背の低い画面でも入力欄が早く見えるよう高さをおさえる */
+#register-photo { max-height: 32vh; object-fit: cover; margin-bottom: 12px; }
+
+/* 「撮り直す」「1つ戻す」は横に並べて、同じ幅にする */
+#screen-camera .button-row .small-button { flex: 1; }
+#back-to-blur { margin-top: 4px; }
+#result-back { margin-bottom: 4px; }
+
+/* 短いお知らせ（トースト）：タブと撮影ボタンの上に、2.5秒だけ出る */
+.toast {
+  position: fixed;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content; /* 文の長さに合わせた幅にして、真ん中に置く */
+  bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom) + 44px);
+  z-index: 60;
+  max-width: calc(100% - 32px);
+  padding: 12px 18px;
+  border-radius: 24px;
+  background: #f2f2f2;
+  color: #111418;
+  font-size: 15px;
+  font-weight: bold;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(12px);
+  transition: opacity 0.2s, transform 0.2s;
+}
+.toast.is-show {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast { transition: opacity 0.2s; transform: none; }
 }

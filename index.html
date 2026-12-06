@@ -5,12 +5,12 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>車図鑑（試作）</title>
-  <!-- ?v=0.17 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <!-- ?v=0.18 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
   <!-- 見出しの「車図鑑」だけに使う明朝体（Google Fonts）。text= で3文字分だけ読み込むので軽い。読めなくても端末の明朝体で表示される -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&text=%E8%BB%8A%E5%9B%B3%E9%91%91&display=swap">
-  <link rel="stylesheet" href="style.css?v=0.17">
+  <link rel="stylesheet" href="style.css?v=0.18">
 </head>
 <body>
   <header class="app-header">
@@ -36,54 +36,77 @@
       <li><a href="terms.html#contact">お問い合わせ・削除のご依頼</a></li>
     </ul>
     <!-- 版の番号（スマホで最新版が開けているかの確認用） -->
-    <p class="menu-version">試作版 v0.17</p>
+    <p class="menu-version">試作版 v0.18</p>
   </nav>
 
   <main>
-    <!-- 画面1：撮影（ステップ3で撮影と縮小、ステップ4でぼかしを作る） -->
-    <section id="screen-camera" class="screen is-active">
-      <h2>撮影</h2>
-      <p class="hint">車全体が入るように撮ってください。ナンバーは次の手順でぼかします。</p>
-      <!-- ボタン1：カメラで撮る。capture="environment" はスマホの背面カメラを開く指定 -->
-      <label class="big-button">
-        <span id="camera-label">カメラで撮る</span>
-        <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
-      </label>
+    <!-- 画面1：撮影。「撮る → ぼかす → 登録」を1段階ずつ見せる（data-stage で今の段階を切り替える） -->
+    <!-- data-show="…" を付けた部品は、その段階のときだけ表示される（app.js の setStage） -->
+    <section id="screen-camera" class="screen is-active" data-stage="shoot">
+      <ol class="stepper" aria-label="登録の手順">
+        <li data-step="1"><span class="step-num">1</span>撮る</li>
+        <li data-step="2"><span class="step-num">2</span>ぼかす</li>
+        <li data-step="3"><span class="step-num">3</span>登録</li>
+      </ol>
 
-      <!-- ボタン2：アルバムから選ぶ。capture を付けないと、写真ライブラリから選べる -->
-      <label class="big-button is-secondary">
-        アルバムから選ぶ
-        <input type="file" id="library-input" accept="image/*" hidden>
-      </label>
+      <!-- 段階1：撮る -->
+      <div data-show="shoot">
+        <h2>車を撮る</h2>
+        <p class="hint">車全体が入るように撮ってください。ナンバーは次の画面でぼかします。</p>
+        <!-- カメラで撮る。capture="environment" はスマホの背面カメラを開く指定 -->
+        <label class="big-button">
+          <span id="camera-label">カメラで撮る</span>
+          <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
+        </label>
+        <!-- アルバムから選ぶ。capture を付けないと、写真ライブラリから選べる -->
+        <label class="big-button is-secondary">
+          アルバムから選ぶ
+          <input type="file" id="library-input" accept="image/*" hidden>
+        </label>
+        <p id="shoot-status" class="hint"></p>
+      </div>
 
-      <!-- 撮った写真を表示する場所。写真が撮られるまでは hidden で隠しておく -->
-      <div id="photo-area" class="photo-area" hidden>
+      <!-- 段階2・3：写真（段階2ではなぞってぼかす。段階3では見るだけ） -->
+      <div id="photo-area" class="photo-area" data-show="blur choose">
+        <h2 data-show="blur">ナンバーをぼかす</h2>
+        <h2 data-show="choose">車種を登録する</h2>
+        <p class="hint" data-show="blur">ナンバーを<strong>指でなぞって四角く囲む</strong>と、モザイクがかかります。何か所でも囲めます。</p>
         <canvas id="photo-canvas"></canvas>
-        <p id="photo-info" class="hint"></p>
+        <p id="photo-info" class="hint small" data-show="blur"></p>
 
-        <!-- ステップ4：ナンバーぼかしの道具 -->
-        <div class="blur-tools">
-          <p class="hint">ナンバーの部分を<strong>指でなぞって四角く囲む</strong>と、モザイクがかかります。何か所でも囲めます。</p>
-          <div class="button-row">
-            <button id="undo-blur" class="small-button">1つ戻す</button>
-            <button id="confirm-blur" class="small-button is-primary">ぼかしを確定</button>
-          </div>
-          <p id="blur-status" class="hint"></p>
+        <div class="button-row" data-show="blur">
+          <button id="retake" class="small-button">撮り直す</button>
+          <button id="undo-blur" class="small-button">1つ戻す</button>
         </div>
+        <p id="blur-status" class="hint" data-show="blur"></p>
 
-        <!-- ステップ7：AIに送るボタン。ぼかしを確定するまでは押せない（disabled） -->
-        <div class="send-area">
-          <!-- 知っている車は自分で入力（AIを使わないので無料）。知らない車だけAIで判定する -->
-          <button id="manual-entry" class="big-button" disabled>自分で車種を入力する</button>
-          <button id="send-ai" class="big-button is-secondary" disabled>わからない車をAIで判定する</button>
-          <p id="send-status" class="hint">ナンバーをぼかして「ぼかしを確定」を押すと、次に進めます。</p>
+        <div data-show="choose">
+          <p id="blur-summary" class="hint"></p>
+          <p class="hint">知っている車は<strong>自分で入力</strong>（無料）、わからない車は<strong>AIで判定</strong>を選んでください。</p>
           <p class="hint small">AI判定では、ぼかした後の写真が米国のAnthropic社に送られます（AIの学習には使われません）。<a href="terms.html#privacy">くわしく</a></p>
+          <p id="send-status" class="hint"></p>
+          <button id="back-to-blur" class="small-button back-button">← ぼかしに戻る</button>
         </div>
+      </div>
+
+      <!-- 次に押すボタンは、画面の下（タブの上）に固定する。親指で届きやすく、毎回同じ場所にある -->
+      <div class="action-bar" data-show="blur">
+        <button id="confirm-blur" class="big-button">ぼかしを確定して次へ</button>
+      </div>
+      <div class="action-bar is-two" data-show="choose">
+        <button id="send-ai" class="big-button is-secondary" disabled>AIで判定</button>
+        <button id="manual-entry" class="big-button" disabled>自分で入力</button>
       </div>
     </section>
 
     <!-- 画面2：判定結果（ステップ7） -->
     <section id="screen-result" class="screen">
+      <ol class="stepper" aria-label="登録の手順">
+        <li class="is-done"><span class="step-num">1</span>撮る</li>
+        <li class="is-done"><span class="step-num">2</span>ぼかす</li>
+        <li class="is-current" aria-current="step"><span class="step-num">3</span>登録</li>
+      </ol>
+      <button id="result-back" class="small-button back-button">← 戻る</button>
       <h2>判定結果</h2>
       <p id="result-empty" class="hint">撮影画面で「AIで判定する」を押すと、ここに候補が表示されます。</p>
       <img id="result-photo" class="result-photo" alt="判定した写真" hidden>
@@ -118,10 +141,16 @@
 
     <!-- 画面4：図鑑に登録するフォーム（タブには出さず、ボタンから開く） -->
     <section id="screen-register" class="screen">
+      <ol class="stepper" aria-label="登録の手順">
+        <li class="is-done"><span class="step-num">1</span>撮る</li>
+        <li class="is-done"><span class="step-num">2</span>ぼかす</li>
+        <li class="is-current" aria-current="step"><span class="step-num">3</span>登録</li>
+      </ol>
       <h2>図鑑に登録</h2>
       <p id="register-method" class="hint"></p>
-      <img id="register-photo" class="result-photo" alt="登録する写真">
       <form id="register-form" class="register-form">
+        <!-- 写真はフォームの中に入れる（下に固定した登録ボタンが、画面の下にきちんと留まるようにするため） -->
+        <img id="register-photo" class="result-photo" alt="登録する写真">
         <label>メーカー（必須）<input name="maker" required placeholder="例：マツダ"></label>
         <label>車名（必須）<input name="name" required placeholder="例：RX-7"></label>
         <label>型式<input name="model_code" placeholder="例：FD3S"></label>
@@ -133,9 +162,10 @@
         <label>年代<input name="years" placeholder="例：1991〜2002"></label>
         <label>どこで見たか<input name="place" placeholder="例：大黒PA（細かい住所は書かない）"></label>
         <label>メモ<textarea name="memo" rows="3" placeholder="例：社外ホイール、色はイノセントブルー"></textarea></label>
-        <div class="button-row">
-          <button type="button" id="register-cancel" class="small-button">やめる</button>
-          <button type="submit" class="small-button is-primary">図鑑に登録</button>
+        <!-- 登録ボタンは画面の下に固定（入力欄が多くても、スクロールせずに押せる） -->
+        <div class="action-bar is-two">
+          <button type="button" id="register-cancel" class="big-button is-secondary">やめる</button>
+          <button type="submit" class="big-button">図鑑に登録</button>
         </div>
       </form>
     </section>
@@ -259,11 +289,14 @@
     </button>
   </nav>
 
+  <!-- 「図鑑に登録しました」などを2〜3秒だけ出す表示。role="status" で読み上げにも伝わる -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.17"></script>
+  <script src="app.js?v=0.18"></script>
   <!-- ログインの仕組み（Firebase）。type="module" なので app.js のあとに動く -->
-  <script type="module" src="auth.js?v=0.17"></script>
+  <script type="module" src="auth.js?v=0.18"></script>
 </body>
 </html>

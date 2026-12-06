@@ -85,10 +85,40 @@ const JPEG_QUALITY = 0.75;
 
 const cameraInput = document.getElementById('camera-input');
 const libraryInput = document.getElementById('library-input');
-const cameraLabel = document.getElementById('camera-label');
-const photoArea = document.getElementById('photo-area');
 const photoCanvas = document.getElementById('photo-canvas');
 const photoInfo = document.getElementById('photo-info');
+
+// ===== 撮影の段階（撮る → ぼかす → 登録）=====
+// 1画面に全部を並べず、今やることだけを見せる。次に押すボタンは画面の下に固定する。
+const cameraScreen = document.getElementById('screen-camera');
+const STAGE_STEP = { shoot: 1, blur: 2, choose: 3 }; // 段階 → 上の「1 2 3」の番号
+function setStage(stage) {
+  cameraScreen.dataset.stage = stage;
+  // data-show に今の段階が書いてある部品だけ表示する（例：data-show="blur choose"）
+  cameraScreen.querySelectorAll('[data-show]').forEach((el) => {
+    el.hidden = !el.dataset.show.split(' ').includes(stage);
+  });
+  // 上の段階表示：済んだ段階・今の段階に印を付ける
+  const now = STAGE_STEP[stage];
+  cameraScreen.querySelectorAll('.stepper li').forEach((li) => {
+    const step = Number(li.dataset.step);
+    li.classList.toggle('is-done', step < now);
+    li.classList.toggle('is-current', step === now);
+    if (step === now) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+  });
+  window.scrollTo(0, 0); // 段階が変わったら画面の一番上から見せる
+}
+
+// 写真を片付けて、最初の「撮る」に戻す（登録が終わったとき・撮り直すとき）
+function resetCamera() {
+  currentPhoto = null;
+  currentSource = null;
+  baseCanvas = null;
+  blurRects = [];
+  setConfirmed(false);
+  document.getElementById('shoot-status').textContent = '';
+  setStage('shoot');
+}
 
 // 縮小した後の写真を入れておく箱。ステップ4（ぼかし）とステップ6（AIへ送る）で使う
 let currentPhoto = null;
@@ -111,8 +141,8 @@ async function handlePhoto(input, source) {
   if (!file) return; // 撮影や選択をキャンセルしたときは何もしない
 
   // まず「処理中」と表示して、反応があったことがわかるようにする
-  photoInfo.textContent = '写真を読み込んでいます…';
-  photoArea.hidden = false;
+  const shootStatus = document.getElementById('shoot-status');
+  shootStatus.textContent = '写真を読み込んでいます…';
 
   try {
     // 1. 写真のファイルを画像として読み込む
@@ -134,7 +164,7 @@ async function handlePhoto(input, source) {
     blurRects = []; // 新しい写真なので、ぼかしの記録は空にする
     setConfirmed(false);
     redraw();
-    blurStatus.textContent = 'まだぼかしは確定していません。';
+    blurStatus.textContent = '';
 
     // 4. canvas の絵を JPEG（画質75%）のデータに変換して保存しておく
     currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', JPEG_QUALITY);
@@ -145,10 +175,11 @@ async function handlePhoto(input, source) {
     photoInfo.textContent =
       `【${sourceName}】元の写真：${img.naturalWidth}×${img.naturalHeight}（${formatKB(file.size)}）` +
       ` → 縮小後：${size.width}×${size.height}（${formatKB(currentPhoto.size)}）`;
-    cameraLabel.textContent = '撮り直す';
+    shootStatus.textContent = '';
+    setStage('blur'); // 写真が用意できたら「ぼかす」の段階へ
   } catch (error) {
     // 読み込みに失敗したとき（対応していない画像形式など）は、理由と形式を表示する
-    photoInfo.textContent =
+    shootStatus.textContent =
       `写真を読み込めませんでした：${error.message}（形式：${file.type || '不明'}）`;
   } finally {
     // 同じ写真をもう一度選んでも反応するように、選択状態を空に戻す
@@ -188,7 +219,7 @@ function makeRect(a, b) {
 
 // 指を置いたとき
 photoCanvas.addEventListener('pointerdown', (event) => {
-  if (!baseCanvas) return; // 写真がまだないときは何もしない
+  if (!baseCanvas || cameraScreen.dataset.stage !== 'blur') return; // ぼかす段階のときだけなぞれる
   photoCanvas.setPointerCapture(event.pointerId); // 指が写真の外に出ても追いかける
   dragStart = toCanvasPoint(event);
 });
@@ -207,7 +238,7 @@ photoCanvas.addEventListener('pointerup', (event) => {
   if (rect.w > 10 && rect.h > 10) { // 小さすぎる四角は、タップの誤操作とみなして無視
     blurRects.push(rect);
     setConfirmed(false); // ぼかしを足したら、もう一度確定が必要
-    blurStatus.textContent = `${blurRects.length}か所を囲みました。終わったら「ぼかしを確定」を押してください。`;
+    blurStatus.textContent = `${blurRects.length}か所を囲みました。終わったら下の「ぼかしを確定して次へ」を押してください。`;
   }
   redraw();
 });
@@ -228,23 +259,28 @@ confirmButton.addEventListener('click', async () => {
   redraw(); // 赤い枠が残っていない状態で保存する
   currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', JPEG_QUALITY);
   setConfirmed(true);
-  blurStatus.textContent = blurRects.length === 0
-    ? '確定しました（ぼかしなし）。ナンバーが写っていない写真のときだけ、この状態で使ってください。'
-    : `確定しました（${blurRects.length}か所ぼかし済み）。この写真がAIに送られます。`;
-  blurStatus.scrollIntoView({ behavior: 'smooth', block: 'center' }); // 確定の文が見える位置まで動かす
+  document.getElementById('blur-summary').textContent = blurRects.length === 0
+    ? 'ぼかしなしで進みました。ナンバーが写っていない写真のときだけ、このまま使ってください。'
+    : `ナンバーのぼかし：${blurRects.length}か所（この写真が保存されます）`;
+  setStage('choose');
+});
+
+// 「撮り直す」：今の写真を捨てて「撮る」に戻る
+document.getElementById('retake').addEventListener('click', resetCamera);
+setStage('shoot'); // 開いたときは「撮る」の段階から
+// 「← ぼかしに戻る」：囲みを足したり直したりしたいとき
+document.getElementById('back-to-blur').addEventListener('click', () => {
+  setConfirmed(false);
+  setStage('blur');
 });
 
 // 確定ボタンの見た目を切り替える関数（確定済みなら緑色で「確定済み」と表示する）
 // あわせて「AIで判定する」ボタンを、確定済みのときだけ押せるようにする
 function setConfirmed(done) {
   blurConfirmed = done;
-  confirmButton.textContent = done ? '確定済み ✓' : 'ぼかしを確定';
-  confirmButton.classList.toggle('is-done', done);
   sendButton.disabled = !done;
   manualButton.disabled = !done;
-  sendStatus.textContent = done
-    ? '知っている車なら「自分で車種を入力する」、わからなければ「AIで判定する」を選んでください。'
-    : 'ナンバーをぼかして「ぼかしを確定」を押すと、次に進めます。';
+  sendStatus.textContent = '';
 }
 
 
@@ -279,8 +315,8 @@ sendButton.addEventListener('click', async () => {
   if (!blurConfirmed || !currentPhoto) return; // ぼかし確定前は絶対に送らない
 
   sendButton.disabled = true;
-  sendButton.textContent = '判定中…（10〜20秒ほどかかります）';
-  sendStatus.textContent = '';
+  sendButton.textContent = '判定中…';
+  sendStatus.textContent = 'AIが判定しています（10〜20秒ほどかかります）。';
 
   // 60秒たっても返事がなければ中止する仕組み
   const controller = new AbortController();
@@ -297,6 +333,7 @@ sendButton.addEventListener('click', async () => {
     if (!response.ok || !data) {
       throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
     }
+    sendStatus.textContent = '';
     showResult(data);
     // 中継サーバーが教えてくれる「今日の残り回数」も表示する
     const remaining = response.headers.get('X-Remaining-Today');
@@ -308,7 +345,7 @@ sendButton.addEventListener('click', async () => {
       : `判定できませんでした：${error.message}`;
   } finally {
     clearTimeout(timer);
-    sendButton.textContent = 'わからない車をAIで判定する';
+    sendButton.textContent = 'AIで判定';
     sendButton.disabled = !blurConfirmed;
   }
 });
@@ -396,6 +433,17 @@ function makeUsageText(model, usage) {
   const yen = dollars * YEN_PER_DOLLAR;
   return `モデル：${model}／入力 ${input}・出力 ${output} トークン` +
     `／料金の目安 約${yen.toFixed(2)}円（1ドル${YEN_PER_DOLLAR}円で計算）`;
+}
+
+// ===== 短いお知らせ（トースト）=====
+// 画面の下に2.5秒だけ出して自動で消える。操作の結果を、説明文を増やさずに伝えるため。
+let toastTimer = null;
+function showToast(text) {
+  const toast = document.getElementById('toast');
+  toast.textContent = text;
+  toast.classList.add('is-show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('is-show'), 2500);
 }
 
 // HTMLの部品を作る小さな関数（タグ名、クラス名、中の文字）
@@ -538,8 +586,11 @@ function openRegisterForm(source, candidate) {
   showScreen('screen-register');
 }
 
-// 「やめる」：撮影の画面に戻る
+// 「やめる」：撮影の画面（段階3：自分で入力／AIで判定を選ぶところ）に戻る
 document.getElementById('register-cancel').addEventListener('click', () => {
+  showScreen('screen-camera');
+});
+document.getElementById('result-back').addEventListener('click', () => {
   showScreen('screen-camera');
 });
 
@@ -569,7 +620,9 @@ registerForm.addEventListener('submit', async (event) => {
   try {
     await dbAdd(entry);
     await renderZukan();
+    resetCamera();   // 次の1台をすぐ撮れるように、撮影を「撮る」に戻しておく
     showScreen('screen-zukan');
+    showToast(`「${fullName(entry.maker, entry.name)}」を図鑑に登録しました`);
     cloudSyncSoon(); // ログインしていれば、サーバーにもバックアップする
   } catch (error) {
     showError(`保存できませんでした：${error.message}`);
@@ -789,6 +842,7 @@ document.getElementById('detail-delete').addEventListener('click', async () => {
   detailEntryId = null;
   await renderZukan();
   await leaveDetail();
+  showToast('記録を削除しました');
 });
 
 // 写真が読めない記録のための「写真なし」の枠
@@ -1049,6 +1103,7 @@ async function makeSpec(forceAi) {
     const remaining = response.headers.get('X-Remaining-Today');
     specStatus.textContent = remaining !== null ? `AIの今日の残り回数：${remaining}回` : '';
     renderSpec(entry);
+    showToast('図鑑ページを作りました');
   } catch (error) {
     specStatus.textContent = error.name === 'AbortError'
       ? '時間がかかりすぎたので中止しました。もう一度試してください。'
@@ -1178,7 +1233,8 @@ function renderSpec(entry) {
       delete next.aiResult;
       delete next.editedAt;
       await saveSpecToSameCars(entry, next);
-      specStatus.textContent = 'AIの値に戻しました。';
+      specStatus.textContent = '';
+      showToast('AIの値に戻しました');
     });
     row.appendChild(resetButton);
   }
@@ -1314,7 +1370,8 @@ function showSpecEditor(entry) {
     }
     save.disabled = true;
     await saveSpecToSameCars(entry, next);
-    specStatus.textContent = '保存しました。';
+    specStatus.textContent = '';
+    showToast('図鑑ページの値を保存しました');
   });
 
   specContent.appendChild(form);
@@ -1380,7 +1437,8 @@ function makeRadar(ratings, scale) {
   // この車の値の5角形（0〜scale の範囲に収める）
   const values = RATING_AXES.map(([key]) => Math.max(0, Math.min(scale, Number(ratings?.[key]) || 0)));
   const shape = values.map((v, i) => point(i, v).join(',')).join(' ');
-  add('polygon', { points: shape, fill: 'rgba(230,57,70,0.35)', stroke: '#e63946', 'stroke-width': 2 });
+  // 赤は「車」の字・撮影ボタン・一番大事なボタンだけに使うので、グラフは明るい灰色にする
+  add('polygon', { points: shape, fill: 'rgba(210,218,226,0.22)', stroke: '#d2dae2', 'stroke-width': 2 });
 
   // 項目名と数値
   RATING_AXES.forEach(([, label], i) => {
@@ -2093,7 +2151,7 @@ document.getElementById('share-copy').addEventListener('click', async () => {
   const url = document.getElementById('share-url').value;
   try {
     await navigator.clipboard.writeText(url);
-    document.getElementById('share-copy').textContent = 'コピーしました';
+    showToast('リンクをコピーしました');
   } catch {
     document.getElementById('share-url').select();
   }
@@ -2193,6 +2251,7 @@ function showPublishForm(entry) {
       entry.public = { publishAt: data.publishAt, prefecture: select.value, withMemo: memoCheck.checked, hidden: false };
       await dbPut(entry);
       renderPublish(entry);
+      showToast('公開しました（表示は24時間後から）');
     } catch (error) {
       status.textContent = `公開できませんでした：${error.message}`;
       submit.disabled = false;
@@ -2208,6 +2267,7 @@ async function unpublishEntry(entry) {
     delete entry.public;
     await dbPut(entry);
     renderPublish(entry);
+    showToast('公開をやめました');
   } catch (error) {
     showError(`公開をやめられませんでした：${error.message}`);
   }
@@ -2349,6 +2409,7 @@ reportForm.addEventListener('submit', async (event) => {
       ? '通報しました。この投稿は非表示になりました。運営者が確認します。'
       : '通報しました。運営者が確認します。ご協力ありがとうございます。';
     if (data.hidden) document.querySelectorAll(`[data-post="${currentPostId}"]`).forEach((el) => el.remove());
+    showToast('通報しました');
   } catch (error) {
     reportStatus.textContent = `送れませんでした：${error.message}`;
     submit.disabled = false;
