@@ -121,6 +121,12 @@ main {
   font-weight: bold;
 }
 
+/* 確定済みのボタンは緑色にする */
+.small-button.is-done {
+  background: #2a9d4b;
+  border-color: #2a9d4b;
+}
+
 /* ===== 下のタブ ===== */
 .tab-bar {
   position: fixed;

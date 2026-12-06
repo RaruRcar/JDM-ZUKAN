@@ -99,7 +99,7 @@ async function handlePhoto(input, source) {
     photoCanvas.width = size.width;
     photoCanvas.height = size.height;
     blurRects = []; // 新しい写真なので、ぼかしの記録は空にする
-    blurConfirmed = false;
+    setConfirmed(false);
     redraw();
     blurStatus.textContent = 'まだぼかしは確定していません。';
 
@@ -173,7 +173,7 @@ photoCanvas.addEventListener('pointerup', (event) => {
   dragStart = null;
   if (rect.w > 10 && rect.h > 10) { // 小さすぎる四角は、タップの誤操作とみなして無視
     blurRects.push(rect);
-    blurConfirmed = false; // ぼかしを足したら、もう一度確定が必要
+    setConfirmed(false); // ぼかしを足したら、もう一度確定が必要
     blurStatus.textContent = `${blurRects.length}か所を囲みました。終わったら「ぼかしを確定」を押してください。`;
   }
   redraw();
@@ -183,21 +183,30 @@ photoCanvas.addEventListener('pointerup', (event) => {
 document.getElementById('undo-blur').addEventListener('click', () => {
   if (blurRects.length === 0) return;
   blurRects.pop();
-  blurConfirmed = false;
+  setConfirmed(false);
   blurStatus.textContent = `${blurRects.length}か所を囲んでいます。`;
   redraw();
 });
 
 // 「ぼかしを確定」：ぼかした状態の写真を、AIに送る写真として保存し直す
-document.getElementById('confirm-blur').addEventListener('click', async () => {
+const confirmButton = document.getElementById('confirm-blur');
+confirmButton.addEventListener('click', async () => {
   if (!baseCanvas) return;
   redraw(); // 赤い枠が残っていない状態で保存する
   currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', 0.85);
-  blurConfirmed = true;
+  setConfirmed(true);
   blurStatus.textContent = blurRects.length === 0
     ? '確定しました（ぼかしなし）。ナンバーが写っていない写真のときだけ、この状態で使ってください。'
-    : `確定しました（${blurRects.length}か所ぼかし済み）。`;
+    : `確定しました（${blurRects.length}か所ぼかし済み）。この写真がAIに送られます。`;
+  blurStatus.scrollIntoView({ behavior: 'smooth', block: 'center' }); // 確定の文が見える位置まで動かす
 });
+
+// 確定ボタンの見た目を切り替える関数（確定済みなら緑色で「確定済み」と表示する）
+function setConfirmed(done) {
+  blurConfirmed = done;
+  confirmButton.textContent = done ? '確定済み ✓' : 'ぼかしを確定';
+  confirmButton.classList.toggle('is-done', done);
+}
 
 // 写真を描き直す関数：元絵 → 各四角にモザイク → （なぞり中なら）赤い枠
 function redraw(previewRect) {

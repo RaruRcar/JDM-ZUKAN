@@ -1,8 +1,8 @@
 // ===== JDM図鑑 AI中継サーバー（Cloudflare Workers 用）=====
-// スマホから届いた写真（ぼかし済みのJPEG）を Gemini API に送り、車種の候補を返す。
+// スマホから届いた写真（ぼかし済みのJPEG）を Claude API に送り、車種の候補を返す。
 //
 // 大事：APIキーはこのファイルに絶対に書かない。
-//       Cloudflare の管理画面で「シークレット」として GEMINI_API_KEY という名前で登録する。
+//       Cloudflare の管理画面で「シークレット」として ANTHROPIC_API_KEY という名前で登録する。
 //       このファイルは公開リポジトリに入るので、誰でも読めるため。
 
 // このサーバーを使ってよいページ（ここにないページからのアクセスは断る）
@@ -12,8 +12,11 @@ const ALLOWED_ORIGINS = [
   'http://localhost:5500',
 ];
 
-// 使う Gemini のモデル。Cloudflare の変数 MODEL を設定すれば、コードを変えずに差し替えられる
-const DEFAULT_MODEL = 'gemini-3.8-flash';
+// 使う Claude のモデル。Cloudflare の変数 MODEL を設定すれば、コードを変えずに差し替えられる
+//   claude-sonnet-5-5：速さと賢さのバランス型（最初はこれで試す）
+//   claude-haiku-5-5 ：いちばん安くて速い（精度が足りるならこちらで料金を下げられる）
+//   claude-opus-5-5  ：より賢いが料金は約2倍
+const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
 // 受け付ける画像の上限（2MB）。アプリ側で1024pxに縮めているので、通常は200KB前後
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -33,29 +36,31 @@ const PROMPT = `あなたは日本車、特にJDMに詳しい自動車の専門�
 
 // AIに返してほしい答えの形（この形のJSONで返すように指定する）
 const RESPONSE_SCHEMA = {
-  type: 'OBJECT',
+  type: 'object',
   properties: {
-    is_car: { type: 'BOOLEAN' },
+    is_car: { type: 'boolean' },
     candidates: {
-      type: 'ARRAY',
+      type: 'array',
       items: {
-        type: 'OBJECT',
+        type: 'object',
         properties: {
-          maker: { type: 'STRING' },
-          name: { type: 'STRING' },
-          model_code: { type: 'STRING' },
-          period: { type: 'STRING' },
-          years: { type: 'STRING' },
-          confidence: { type: 'INTEGER' },
-          reasons: { type: 'STRING' },
-          used_text: { type: 'BOOLEAN' },
+          maker: { type: 'string' },
+          name: { type: 'string' },
+          model_code: { type: 'string' },
+          period: { type: 'string', enum: ['前期', '中期', '後期', '不明'] },
+          years: { type: 'string' },
+          confidence: { type: 'integer' },
+          reasons: { type: 'string' },
+          used_text: { type: 'boolean' },
         },
         required: ['maker', 'name', 'model_code', 'period', 'years', 'confidence', 'reasons', 'used_text'],
+        additionalProperties: false,
       },
     },
-    note: { type: 'STRING' },
+    note: { type: 'string' },
   },
   required: ['is_car', 'candidates', 'note'],
+  additionalProperties: false,
 };
 
 export default {
@@ -75,8 +80,8 @@ export default {
     if (request.method !== 'POST') {
       return json({ error: 'POSTで送ってください' }, 405, cors);
     }
-    if (!env.GEMINI_API_KEY) {
-      return json({ error: 'サーバーに GEMINI_API_KEY が設定されていません' }, 500, cors);
+    if (!env.ANTHROPIC_API_KEY) {
+      return json({ error: 'サーバーに ANTHROPIC_API_KEY が設定されていません' }, 500, cors);
     }
     const type = request.headers.get('Content-Type') || '';
     if (!type.startsWith('image/jpeg')) {
@@ -89,29 +94,31 @@ export default {
       return json({ error: '画像が空か、大きすぎます' }, 413, cors);
     }
 
-    // Gemini API に送る
+    // Claude API に送る
     const model = env.MODEL || DEFAULT_MODEL;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     const body = {
-      contents: [{
+      model,
+      max_tokens: 1500,
+      messages: [{
         role: 'user',
-        parts: [
-          { text: PROMPT },
-          { inlineData: { mimeType: 'image/jpeg', data: toBase64(bytes) } },
+        content: [
+          // 画像を先、指示文を後に置く（公式ドキュメントの推奨）
+          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: toBase64(bytes) } },
+          { type: 'text', text: PROMPT },
         ],
       }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
-        temperature: 0.2, // 答えのばらつきを小さくする（同じ写真で毎回違う答えにならないように）
+      // 答えを決まった形のJSONで返させる設定
+      output_config: {
+        format: { type: 'json_schema', schema: RESPONSE_SCHEMA },
       },
     };
 
-    const aiResponse = await fetch(url, {
+    const aiResponse = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-goog-api-key': env.GEMINI_API_KEY, // キーはここでだけ使い、スマホ側には一切渡さない
+        'x-api-key': env.ANTHROPIC_API_KEY, // キーはここでだけ使い、スマホ側には一切渡さない
+        'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify(body),
     });
@@ -121,10 +128,14 @@ export default {
       const message = aiData?.error?.message || `HTTP ${aiResponse.status}`;
       return json({ error: `AIの呼び出しに失敗しました：${message}` }, 502, cors);
     }
+    if (aiData?.stop_reason === 'refusal' || aiData?.stop_reason === 'max_tokens') {
+      return json({ error: `AIが答えを最後まで出せませんでした（${aiData.stop_reason}）` }, 502, cors);
+    }
 
     // AIの答え（JSONの文字列）を取り出して、読める形に変換する
-    const text = (aiData?.candidates?.[0]?.content?.parts || [])
-      .map((part) => part.text || '')
+    const text = (aiData?.content || [])
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
       .join('');
     let result;
     try {
@@ -133,7 +144,8 @@ export default {
       return json({ error: 'AIの答えを読み取れませんでした', raw: text.slice(0, 500) }, 502, cors);
     }
 
-    return json({ model, result }, 200, cors);
+    // 使ったトークン数も返す（料金の確認用）
+    return json({ model, usage: aiData.usage, result }, 200, cors);
   },
 };
 

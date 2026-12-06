@@ -9,7 +9,7 @@
 | index.html | 画面の部品（撮影・判定結果・図鑑の3画面と下のタブ） |
 | style.css | 見た目（色・大きさ・配置） |
 | app.js | 動き（タブ切り替え、撮影と縮小、ナンバーぼかし） |
-| worker/worker.js | AI中継サーバー（Cloudflare Workers に貼り付けて使う。GitHub Pages では動かない） |
+| worker/worker.js | AI中継サーバー（Claude APIを呼ぶ。Cloudflare Workers に貼り付けて使う。GitHub Pages では動かない） |
 
 ## 進み具合
 
