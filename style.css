@@ -1239,3 +1239,53 @@ body.menu-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .toast { transition: opacity 0.2s; transform: none; }
 }
+
+/* ===== v0.19：図鑑をメーカーごとに分ける ===== */
+/* 上のメーカー一覧（横にスクロールできる。押すとそのメーカーまで飛ぶ） */
+.maker-index {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: 0 -16px 8px;
+  padding: 2px 16px 10px;
+  scrollbar-width: none;
+}
+.maker-index::-webkit-scrollbar { display: none; }
+.maker-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #3a414b;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  text-decoration: none;
+}
+.maker-chip-count {
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* メーカーの見出し：名前を大きく、右に「○車種・○台」 */
+.maker-section { margin-bottom: 20px; scroll-margin-top: 64px; /* 上の見出しバーに隠れない位置で止める */ }
+.maker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.maker-name { font-size: 19px; font-weight: 800; letter-spacing: 0.04em; }
+.maker-count {
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}

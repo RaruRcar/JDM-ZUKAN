@@ -646,24 +646,73 @@ async function renderZukan() {
 
   updateShareBox(); // 公開図鑑のリンクを表示する（公開したことがある人だけ）
 
-  groups.forEach(({ key, items }) => {
-    const latest = items[0];
-    const card = makeElement('li', 'zukan-card');
-    const withPhoto = items.find((item) => item.photo) || latest;
-    card.appendChild(cardPhoto(withPhoto, shownUrls));
-    if (items.length > 1) card.appendChild(makeElement('span', 'count-badge', `×${items.length}`));
+  // メーカーごとに分ける。台数の多いメーカーを上に（同じ台数なら、最近登録したメーカーを上に）
+  const makers = groupByMaker(groups);
 
-    const text = makeElement('div', 'card-text');
-    text.appendChild(makeElement('div', 'card-name', stripMaker(latest.maker, latest.name)));
-    text.appendChild(makeElement('div', '', displayMaker(latest.maker)));
-    text.appendChild(makeElement('div', '', items.length > 1
-      ? `${items.length}回見た・最後 ${formatDate(latest.createdAt)}`
-      : formatDate(latest.createdAt)));
-    card.appendChild(text);
+  // メーカーが3つ以上あるときは、上にメーカーの一覧（押すとそのメーカーまで飛ぶ）を出す
+  if (makers.length >= 3) {
+    const index = makeElement('nav', 'maker-index');
+    index.setAttribute('aria-label', 'メーカーへ移動');
+    makers.forEach((maker, i) => {
+      const chip = makeElement('a', 'maker-chip');
+      chip.href = `#maker-${i}`;
+      chip.appendChild(makeElement('span', '', maker.name));
+      chip.appendChild(makeElement('span', 'maker-chip-count', String(maker.count)));
+      chip.addEventListener('click', (event) => {
+        event.preventDefault(); // アドレスに #… を付けない
+        document.getElementById(`maker-${i}`).scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      index.appendChild(chip);
+    });
+    zukanList.appendChild(index);
+  }
 
-    card.addEventListener('click', () => (items.length > 1 ? openGroup(key) : openEntry(latest.id, null)));
-    zukanList.appendChild(card);
+  makers.forEach((maker, i) => {
+    const section = makeElement('section', 'maker-section');
+    section.id = `maker-${i}`;
+    const head = makeElement('h3', 'maker-head');
+    head.appendChild(makeElement('span', 'maker-name', maker.name));
+    head.appendChild(makeElement('span', 'maker-count', `${maker.groups.length}車種・${maker.count}台`));
+    section.appendChild(head);
+    const list = makeElement('ul', 'zukan-list');
+    maker.groups.forEach((group) => list.appendChild(makeZukanCard(group)));
+    section.appendChild(list);
+    zukanList.appendChild(section);
   });
+}
+
+// 車種の束を、メーカーごとにまとめる（表記ゆれは normalizeMaker でそろえる）
+function groupByMaker(groups) {
+  const map = new Map();
+  groups.forEach((group, order) => {
+    const key = normalizeMaker(group.items[0].maker);
+    if (!map.has(key)) map.set(key, { name: displayMaker(group.items[0].maker) || 'メーカー不明', groups: [], count: 0, first: order });
+    const maker = map.get(key);
+    maker.groups.push(group);
+    maker.count += group.items.length;
+  });
+  // 台数の多い順。同じ台数なら、新しく登録した車があるメーカー（first が小さい）を上に
+  return [...map.values()].sort((a, b) => b.count - a.count || a.first - b.first);
+}
+
+// 図鑑の一覧の、車種1つ分のカード
+function makeZukanCard({ key, items }) {
+  const latest = items[0];
+  const card = makeElement('li', 'zukan-card');
+  const withPhoto = items.find((item) => item.photo) || latest;
+  card.appendChild(cardPhoto(withPhoto, shownUrls));
+  if (items.length > 1) card.appendChild(makeElement('span', 'count-badge', `×${items.length}`));
+
+  // メーカー名は上の見出しに出ているので、カードには車名と日付だけ
+  const text = makeElement('div', 'card-text');
+  text.appendChild(makeElement('div', 'card-name', stripMaker(latest.maker, latest.name)));
+  text.appendChild(makeElement('div', '', items.length > 1
+    ? `${items.length}回見た・最後 ${formatDate(latest.createdAt)}`
+    : formatDate(latest.createdAt)));
+  card.appendChild(text);
+
+  card.addEventListener('click', () => (items.length > 1 ? openGroup(key) : openEntry(latest.id, null)));
+  return card;
 }
 
 // カードの写真部分（写真が読めないときは「写真が読めません」の枠）
@@ -1437,8 +1486,7 @@ function makeRadar(ratings, scale) {
   // この車の値の5角形（0〜scale の範囲に収める）
   const values = RATING_AXES.map(([key]) => Math.max(0, Math.min(scale, Number(ratings?.[key]) || 0)));
   const shape = values.map((v, i) => point(i, v).join(',')).join(' ');
-  // 赤は「車」の字・撮影ボタン・一番大事なボタンだけに使うので、グラフは明るい灰色にする
-  add('polygon', { points: shape, fill: 'rgba(210,218,226,0.22)', stroke: '#d2dae2', 'stroke-width': 2 });
+  add('polygon', { points: shape, fill: 'rgba(230,57,70,0.35)', stroke: '#e63946', 'stroke-width': 2 });
 
   // 項目名と数値
   RATING_AXES.forEach(([, label], i) => {
