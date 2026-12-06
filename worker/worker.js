@@ -107,8 +107,13 @@ const SPEC_PROMPT = `あなたは日本車、特にJDMに詳しい自動車ラ�
 - 日本仕様で180km/hの速度リミッターが付く車は、最高速度にその旨を書く（例：「180km/h（リミッター）」）。
 - summary は、その車がどんな車かを一般の人向けに1〜2文で書く。専門用語はなるべく使わない。
 - highlights は、その車の特徴やおもしろいポイントを3つ。1つ40文字以内。
-- ratings は、同じ時代の日本車と比べた5段階（1〜5の整数）の目安。
-  speed：速さ／economy：燃費の良さ／ease：運転のしやすさ（大きさ、視界、扱いやすさ）／practicality：実用性（乗れる人数、荷物）／rarity：今見かけるめずらしさ
+- ratings は0〜100の整数。時代や車の種類に関係なく、すべての車を同じものさしで採点する（例：市販のスポーツカーとレーシングカーが同じ点にならないようにする）。次の目安に当てはめて、間の点も使ってよい。
+  speed（速さ。パワーウェイトレシオ＝車両重量÷馬力 を主な手がかりにする）：
+    100＝ル・マン級のレーシングカーや最新のハイパーカー（約2kg/馬力未満）／80＝スーパーカー（約2〜3kg/馬力）／60＝高性能スポーツカー（約3.5〜5kg/馬力）／40＝スポーティな普通車（約7〜9kg/馬力）／20＝一般的な乗用車（約10〜14kg/馬力）／5＝軽トラックや商用車（約15kg/馬力以上）
+  economy（燃費の良さ）：100＝最新のハイブリッド車の中でもとくに良い／50＝平均的な乗用車／10＝大排気量のスポーツカーやレーシングカー
+  ease（運転のしやすさ。大きさ、視界、操作の重さ）：100＝小さくて見晴らしの良いAT車／50＝普通の乗用車／10＝運転に高い技術がいる（レーシングカーなど）
+  practicality（実用性。乗れる人数と荷物）：100＝ミニバン級／60＝4ドアセダン／30＝後ろの席が狭いクーペ／10＝2人乗り／0＝公道を走れない競技車
+  rarity（今見かけるめずらしさ）：100＝世界に数台以下／80＝数百台／60＝数千台／40＝数万台作られたが今は少ない／20＝今もよく見かける
 - uncertain には、自信がない項目や、資料によって数値が違う項目を書く。なければ空文字。`;
 
 const SPEC_FIELDS = [
@@ -165,7 +170,8 @@ async function handleSpec(request, env, cors) {
     `年代：${clip(input.years) || '不明'}`,
   ].join('／');
   const content = [{ type: 'text', text: SPEC_PROMPT.replace('{CAR}', car) }];
-  return callClaude(env, cors, content, SPEC_SCHEMA, 2000);
+  // ratingScale：採点が100点満点であることをアプリに伝える（以前の版は5段階だったため）
+  return callClaude(env, cors, content, SPEC_SCHEMA, 2000, { ratingScale: 100 });
 }
 
 
@@ -264,7 +270,7 @@ async function hashText(text) {
 // ===== 共通の部品 =====
 
 // Claude API を呼んで、決まった形のJSONの答えを返す関数
-async function callClaude(env, cors, content, schema, maxTokens) {
+async function callClaude(env, cors, content, schema, maxTokens, extra = {}) {
   const model = env.MODEL || DEFAULT_MODEL;
   const aiResponse = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -303,7 +309,7 @@ async function callClaude(env, cors, content, schema, maxTokens) {
     return json({ error: 'AIの答えを読み取れませんでした', raw: text.slice(0, 500) }, 502, cors);
   }
   // 使ったトークン数も返す（料金の確認用）
-  return json({ model, usage: aiData.usage, result }, 200, cors);
+  return json({ model, usage: aiData.usage, result, ...extra }, 200, cors);
 }
 
 // 許可したページにだけ、ブラウザからの受け取りを認めるための設定

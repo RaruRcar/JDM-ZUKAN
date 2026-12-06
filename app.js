@@ -725,6 +725,7 @@ const SPEC_GROUPS = [
     ['displacement', '排気量', 'エンジンの大きさ。大きいほど力を出しやすい'],
     ['power', '最高出力', 'エンジンのパワーの最大値'],
     ['torque', '最大トルク', '加速の力強さ。大きいほど力強く進む'],
+    ['@pwr', 'パワーウェイトレシオ', '1馬力あたりの車の重さ。小さいほど速い（車両重量÷最高出力でアプリが計算）'],
     ['drive', '駆動方式', 'どのタイヤを回して走るか（FR＝後輪、FF＝前輪、4WD＝4輪）'],
     ['transmission', '変速機', 'MT＝自分でギアを変える、AT＝自動'],
     ['zero_to_100', '0-100km/h加速', '止まった状態から時速100kmまでの時間（短いほど速い）'],
@@ -794,6 +795,7 @@ async function makeSpec(forceAi) {
       result: data.result,
       model: data.model,
       usage: data.usage,
+      ratingScale: data.ratingScale || 5, // 100点満点か、以前の5段階か
       createdAt: new Date().toISOString(),
     };
     await dbPut(entry); // 作った図鑑データを記録に保存する（次からはAIを呼ばない）
@@ -842,9 +844,11 @@ function renderSpec(entry) {
 
   // 5角形のグラフ
   specContent.appendChild(makeElement('h3', 'section-title', 'この車の性格'));
-  specContent.appendChild(makeRadar(spec.ratings));
-  specContent.appendChild(makeElement('p', 'hint small',
-    '同じ時代の日本車と比べた5段階の目安（AIの評価）です。'));
+  const scale = entry.spec.ratingScale || 5;
+  specContent.appendChild(makeRadar(spec.ratings, scale));
+  specContent.appendChild(makeElement('p', 'hint small', scale === 100
+    ? 'すべての車を同じものさしで採点した100点満点の目安（AIの評価）です。速さは、レーシングカーが100点、高性能スポーツカーが60点くらいになるように採点しています。'
+    : '以前の版で作った5段階の評価です。「AIでもう一度作り直す」を押すと、100点満点の評価になります。'));
 
   // 特徴
   if (spec.highlights && spec.highlights.length > 0) {
@@ -861,7 +865,10 @@ function renderSpec(entry) {
     const table = makeElement('table', 'spec-table');
     const tbody = document.createElement('tbody');
     fields.forEach(([key, label, explain]) => {
-      const value = (spec.specs && spec.specs[key]) || '不明';
+      // 「@pwr」はAIの答えではなく、アプリが表の数値から計算する項目
+      const value = key === '@pwr'
+        ? powerWeightText(spec.specs)
+        : (spec.specs && spec.specs[key]) || '不明';
       const tr = document.createElement('tr');
       const th = makeElement('th', '', label);
       th.appendChild(makeElement('small', '', explain));
@@ -892,7 +899,7 @@ function renderSpec(entry) {
 }
 
 // 5角形のレーダーチャートを SVG で描く関数
-function makeRadar(ratings) {
+function makeRadar(ratings, scale) {
   const NS = 'http://www.w3.org/2000/svg';
   const size = 340; // 項目名が左右ではみ出さないよう、少し広めの画用紙にする
   const center = size / 2;
@@ -902,11 +909,11 @@ function makeRadar(ratings) {
   svg.setAttribute('class', 'radar');
   svg.setAttribute('role', 'img');
 
-  // i番目の軸の上で、値 value（0〜5）の位置を計算する
+  // i番目の軸の上で、値 value（0〜scale）の位置を計算する
   // 角度は真上（-90度）から時計回りに 360÷5＝72度ずつ
   const point = (i, value) => {
     const angle = (-90 + i * 72) * Math.PI / 180;
-    const r = radius * value / 5;
+    const r = radius * value / scale;
     return [center + r * Math.cos(angle), center + r * Math.sin(angle)];
   };
   const add = (tag, attrs) => {
@@ -916,24 +923,25 @@ function makeRadar(ratings) {
     return el;
   };
 
-  // 目盛りの5角形（1〜5）と軸の線
-  for (let level = 1; level <= 5; level++) {
+  // 目盛りの5角形（5本：100点満点なら20・40・60・80・100点）と軸の線
+  for (let step = 1; step <= 5; step++) {
+    const level = scale * step / 5;
     const pts = RATING_AXES.map((_, i) => point(i, level).join(',')).join(' ');
     add('polygon', { points: pts, fill: 'none', stroke: '#2f3640', 'stroke-width': 1 });
   }
   RATING_AXES.forEach((_, i) => {
-    const [x, y] = point(i, 5);
+    const [x, y] = point(i, scale);
     add('line', { x1: center, y1: center, x2: x, y2: y, stroke: '#2f3640', 'stroke-width': 1 });
   });
 
-  // この車の値の5角形（1〜5の範囲に収める）
-  const values = RATING_AXES.map(([key]) => Math.max(1, Math.min(5, Number(ratings?.[key]) || 1)));
+  // この車の値の5角形（0〜scale の範囲に収める）
+  const values = RATING_AXES.map(([key]) => Math.max(0, Math.min(scale, Number(ratings?.[key]) || 0)));
   const shape = values.map((v, i) => point(i, v).join(',')).join(' ');
   add('polygon', { points: shape, fill: 'rgba(230,57,70,0.35)', stroke: '#e63946', 'stroke-width': 2 });
 
   // 項目名と数値
   RATING_AXES.forEach(([, label], i) => {
-    const [x, y] = point(i, 6.3); // 5角形の少し外側
+    const [x, y] = point(i, scale * 1.26); // 5角形の少し外側
     const text = add('text', {
       x, y, fill: '#f2f2f2', 'font-size': 13, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
     });
@@ -970,4 +978,22 @@ function stripMaker(maker, name) {
 // 「メーカー 車名」の形の表示名を作る関数（二重にならない）
 function fullName(maker, name) {
   return `${maker} ${stripMaker(maker, name)}`.trim();
+}
+
+
+// ===== パワーウェイトレシオ（1馬力あたりの重さ）を計算する =====
+// AIの5段階や100点の評価は「感覚」なので、比べられる数字としてこれも出す。
+// 計算：車両重量(kg) ÷ 最高出力(馬力)。例：1,400kg ÷ 280馬力 ＝ 5.0kg/馬力
+function powerWeightText(specs) {
+  const power = readNumber(specs?.power, /([\d.]+)\s*(馬力|PS|ps)/);
+  const weight = readNumber(specs?.weight, /([\d.]+)\s*kg/);
+  if (!power || !weight) return '不明';
+  const ratio = weight / power;
+  return `${ratio.toFixed(1)}kg/馬力（${weight.toLocaleString()}kg÷${power.toLocaleString()}馬力）`;
+}
+
+// 「1,410kg」のような文字列から、単位の直前の数字を取り出す関数（カンマは取り除く）
+function readNumber(text, pattern) {
+  const match = String(text || '').replace(/,/g, '').match(pattern);
+  return match ? Number(match[1]) : null;
 }
