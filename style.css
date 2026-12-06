@@ -794,3 +794,25 @@ a {
   margin-top: 12px;
   text-align: center;
 }
+
+/* ===== 写真が読めない記録（v0.14） ===== */
+.photo-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  padding: 8px;
+  background: #23282f;
+  color: #9aa4b0;
+  font-size: 12px;
+  text-align: center;
+}
+.photo-missing.is-large {
+  aspect-ratio: auto;
+  min-height: 120px;
+  margin: 0 0 8px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.photo-missing[hidden] { display: none; }

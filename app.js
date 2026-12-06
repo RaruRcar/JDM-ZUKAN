@@ -49,6 +49,8 @@ tabs.forEach((tab) => {
 // 理由：AIに送るデータ量が減り、送信が速くなり、AIの料金も下がるため。
 // さらに、canvas で描き直すと写真に埋め込まれた位置情報（GPS）などが消える。
 const MAX_SIZE = 1024;
+// 保存する写真の画質（0〜1）。0.85→0.75 にすると、ファイルが約25〜35%小さくなる（見た目はほぼ同じ）
+const JPEG_QUALITY = 0.75;
 
 const cameraInput = document.getElementById('camera-input');
 const libraryInput = document.getElementById('library-input');
@@ -103,8 +105,8 @@ async function handlePhoto(input, source) {
     redraw();
     blurStatus.textContent = 'まだぼかしは確定していません。';
 
-    // 4. canvas の絵を JPEG（画質85%）のデータに変換して保存しておく
-    currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', 0.85);
+    // 4. canvas の絵を JPEG（画質75%）のデータに変換して保存しておく
+    currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', JPEG_QUALITY);
     currentSource = source;
 
     // 5. 結果を画面に表示する（縮小できたか確認するため、前後の大きさも出す）
@@ -193,7 +195,7 @@ const confirmButton = document.getElementById('confirm-blur');
 confirmButton.addEventListener('click', async () => {
   if (!baseCanvas) return;
   redraw(); // 赤い枠が残っていない状態で保存する
-  currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', 0.85);
+  currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', JPEG_QUALITY);
   setConfirmed(true);
   blurStatus.textContent = blurRects.length === 0
     ? '確定しました（ぼかしなし）。ナンバーが写っていない写真のときだけ、この状態で使ってください。'
@@ -559,10 +561,15 @@ async function renderZukan() {
 
   entries.forEach((entry) => {
     const card = makeElement('li', 'zukan-card');
-    const img = document.createElement('img');
-    img.alt = entry.name;
-    img.src = makeUrl(entry.photo);
-    card.appendChild(img);
+    if (entry.photo) {
+      const img = document.createElement('img');
+      img.alt = entry.name;
+      img.addEventListener('error', () => img.replaceWith(missingPhoto())); // 中身が壊れていたとき
+      img.src = makeUrl(entry.photo);
+      card.appendChild(img);
+    } else {
+      card.appendChild(missingPhoto());
+    }
 
     const text = makeElement('div', 'card-text');
     text.appendChild(makeElement('div', 'card-name', entry.name));
@@ -631,9 +638,24 @@ document.getElementById('detail-delete').addEventListener('click', async () => {
   showScreen('screen-zukan');
 });
 
+// 写真が読めない記録のための「写真なし」の枠
+function missingPhoto() {
+  return makeElement('div', 'photo-missing', '写真が読めません');
+}
+
 // <img> に写真（Blob）を表示する関数（前の一時URLは片付ける）
 function setPhoto(img, blob) {
   if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+  delete img.dataset.url;
+  const note = document.getElementById('detail-photo-missing');
+  if (!blob) {
+    img.removeAttribute('src');
+    img.hidden = true;
+    if (note && img.id === 'detail-photo') note.hidden = false;
+    return;
+  }
+  img.hidden = false;
+  if (note && img.id === 'detail-photo') note.hidden = true;
   const url = URL.createObjectURL(blob);
   img.dataset.url = url;
   img.src = url;
@@ -668,12 +690,54 @@ function openDb() {
   });
 }
 
+// ----- 写真のしまい方（v0.14で変更）-----
+// iPhone の Safari 以外のブラウザ（Edge・Chrome など）では、IndexedDB にしまった Blob（写真）が
+// しばらくすると読めなくなることがある。そこで写真は「ただのバイト列（ArrayBuffer）」に変えてしまい、
+// 取り出すときに Blob に戻す。バイト列はデータベースの中に直接入るので、消えにくい。
+
+// Blob → バイト列（読めない写真なら null。固まったときのために5秒で打ち切る）
+function readBlobBytes(blob) {
+  if (!(blob instanceof Blob)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 5000);
+    const reader = new FileReader();
+    reader.onload = () => { clearTimeout(timer); resolve(reader.result.byteLength > 0 ? reader.result : null); };
+    reader.onerror = () => { clearTimeout(timer); resolve(null); };
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+// しまう前に、写真をバイト列に変える（トランザクションを開く前に済ませる必要がある）
+async function toStored(entry) {
+  const record = { ...entry };
+  delete record.photo;
+  const bytes = await readBlobBytes(entry.photo);
+  if (bytes) {
+    record.photoBytes = bytes;
+    record.photoType = entry.photo.type || 'image/jpeg';
+    record.photoBroken = false;
+  } else {
+    record.photoBroken = true; // 写真が読めない
+  }
+  return record;
+}
+
+// 取り出したあと、バイト列を Blob に戻す（写真が読めない記録は photo = null）
+function fromStored(record) {
+  const entry = { ...record };
+  delete entry.photoBytes;
+  delete entry.photoType;
+  entry.photo = record.photoBytes ? new Blob([record.photoBytes], { type: record.photoType || 'image/jpeg' }) : null;
+  return entry;
+}
+
 // 1件追加する
 async function dbAdd(entry) {
+  const record = await toStored(entry);
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).add(entry);
+    tx.objectStore(STORE_NAME).add(record);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -682,11 +746,26 @@ async function dbAdd(entry) {
 // 全件取り出す
 async function dbGetAll() {
   const db = await openDb();
-  return new Promise((resolve, reject) => {
+  const records = await new Promise((resolve, reject) => {
     const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll();
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+
+  // v0.13以前の記録（写真が Blob のまま）は、読めるうちにバイト列へ移し替える
+  const old = records.filter((r) => !r.photoBytes && !r.photoBroken);
+  if (old.length > 0) {
+    const fixed = await Promise.all(old.map((r) => toStored(r)));
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      fixed.forEach((r) => tx.objectStore(STORE_NAME).put(r));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    const byId = new Map(fixed.map((r) => [r.id, r]));
+    return records.map((r) => fromStored(byId.get(r.id) || r));
+  }
+  return records.map(fromStored);
 }
 
 // 1件削除する
@@ -966,10 +1045,11 @@ function makeRadar(ratings, scale) {
 
 // 1件を上書き保存する（図鑑データを付け足したとき用）
 async function dbPut(entry) {
+  const record = await toStored(entry);
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(entry);
+    tx.objectStore(STORE_NAME).put(record);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -1112,6 +1192,7 @@ async function syncNow() {
     const serverById = new Map(server.map((s) => [s.id, s]));
     const local = await dbGetAll();
     const localServerIds = new Set(local.map((e) => e.serverId).filter(Boolean));
+    let noPhoto = 0; // 写真が読めず、バックアップもないので送れない記録の数
 
     for (const entry of local) {
       if (entry.serverId) {
@@ -1120,6 +1201,11 @@ async function syncNow() {
           // 別のスマホで削除された
           await dbDelete(entry.id);
           continue;
+        }
+        if (!entry.photo) {
+          // スマホの写真が読めなくなっていたら、バックアップから取り戻す
+          setSyncStatus(`写真を取り戻しています…（${entry.name}）`);
+          entry.photo = await callMy('my/photo', { id: entry.serverId }, true).catch(() => null);
         }
         if (entry.dirty) {
           const saved = await callMy('my/save', { id: entry.serverId, data: entryData(entry), spec: entry.spec || null });
@@ -1131,6 +1217,9 @@ async function syncNow() {
         }
         entry.public = remote.public;
         await dbPut(entry);
+      } else if (!entry.photo) {
+        // 写真が読めない記録はサーバーに送れない（ほかの記録の同期は続ける）
+        noPhoto += 1;
       } else {
         // まだバックアップしていない → 写真ごと送る
         setSyncStatus(`バックアップ中…（${entry.name}）`);
@@ -1159,8 +1248,10 @@ async function syncNow() {
       });
     }
 
-    const count = (await dbGetAll()).length;
-    setSyncStatus(`バックアップ済み（${count}台）`);
+    const count = (await dbGetAll()).length - noPhoto;
+    setSyncStatus(noPhoto > 0
+      ? `バックアップ済み（${count}台）。写真が読めない${noPhoto}台はバックアップできません（削除して登録し直してください）`
+      : `バックアップ済み（${count}台）`);
     await renderZukan();
     if (detailEntry) {
       const fresh = (await dbGetAll()).find((e) => e.id === detailEntry.id);
@@ -1652,6 +1743,7 @@ function showPublishForm(entry) {
     try {
       // まだバックアップしていなければ、先にサーバーへ送る
       if (!entry.serverId) {
+        if (!entry.photo) throw new Error('この記録は写真が読めないため公開できません。削除して登録し直してください');
         const saved = await callMy('my/save', { data: entryData(entry), spec: entry.spec || null, photo: await blobToBase64(entry.photo) });
         entry.serverId = saved.id;
         entry.syncedAt = saved.updatedAt;
