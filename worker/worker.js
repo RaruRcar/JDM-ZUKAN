@@ -2,7 +2,7 @@
 // 2つの機能がある：
 //   ・POST /         … 写真（ぼかし済みのJPEG）から車種の候補を出す
 //   ・POST /spec     … 車名から、図鑑ページ用の表（性能・特徴など）を作る
-// どちらも Claude API を呼ぶ。
+// どちらも Claude API を呼ぶ。使いすぎを防ぐため、1日あたりの回数制限がある（KV の LIMITS を使う）。
 //
 // 大事：APIキーはこのファイルに絶対に書かない。
 //       Cloudflare の管理画面で「シークレット」として ANTHROPIC_API_KEY という名前で登録する。
@@ -23,6 +23,13 @@ const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
 // 受け付ける画像の上限（2MB）。アプリ側で1024pxに縮めているので、通常は200KB前後
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+// ===== 使いすぎ防止の回数制限 =====
+// AIを呼ぶ回数を「1人（1つのネット回線）につき1日○回」「全員の合計で1日○回」までにする。
+// 回数は Cloudflare KV（LIMITS という名前でつなぐ保存場所）に記録する。
+// Cloudflare の変数 PER_USER_DAILY / TOTAL_DAILY を設定すれば、コードを変えずに回数を変えられる。
+const DEFAULT_PER_USER_DAILY = 30; // 1人あたり1日30回まで
+const DEFAULT_TOTAL_DAILY = 100;   // 全員の合計で1日100回まで（最大でも1日150円ほどに収まる見込み）
 
 
 // ===== 機能1：写真から車種を当てる =====
@@ -184,11 +191,74 @@ export default {
     }
 
     const path = new URL(request.url).pathname;
-    if (path === '/spec') return handleSpec(request, env, cors);
-    if (path === '/' || path === '/identify') return handleIdentify(request, env, cors);
-    return json({ error: 'その機能はありません' }, 404, cors);
+    if (path !== '/spec' && path !== '/' && path !== '/identify') {
+      return json({ error: 'その機能はありません' }, 404, cors);
+    }
+
+    // AIを呼ぶ前に、回数制限を確認する（上限を超えていたら、ここで断る）
+    const limit = await checkLimit(request, env);
+    if (!limit.ok) {
+      return json({ error: limit.message }, limit.status, cors);
+    }
+    const remainingCors = { ...cors, 'X-Remaining-Today': String(limit.remaining) };
+
+    if (path === '/spec') return handleSpec(request, env, remainingCors);
+    return handleIdentify(request, env, remainingCors);
   },
 };
+
+
+// ===== 回数制限のしくみ =====
+// ・日付は日本時間で数える（夜0時に回数がリセットされる）
+// ・回線の住所（IPアドレス）はそのまま保存せず、元に戻せない形（ハッシュ）に変えてから使う
+// ・KV は「だいたい正確」な仕組みなので、同時にたくさん来ると上限を少し超えることがある。
+//   それでも、使われすぎを大きく防ぐ安全装置としては十分に働く
+async function checkLimit(request, env) {
+  if (!env.LIMITS) {
+    // 設定がないまま動かすと、回数制限なしでAIを呼べてしまうので、止めておく（安全側に倒す）
+    return { ok: false, status: 500, message: 'サーバーに回数制限の設定（LIMITS）がありません' };
+  }
+  const perUser = Number(env.PER_USER_DAILY) || DEFAULT_PER_USER_DAILY;
+  const total = Number(env.TOTAL_DAILY) || DEFAULT_TOTAL_DAILY;
+
+  // 日本時間の日付（例：2026-12-06）。UTC に9時間足してから日付を取り出す
+  const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const userKey = `user:${today}:${await hashText(ip + today)}`;
+  const totalKey = `total:${today}`;
+
+  // 今日これまでの回数を読む
+  const [userCount, totalCount] = await Promise.all([
+    env.LIMITS.get(userKey).then((v) => Number(v) || 0),
+    env.LIMITS.get(totalKey).then((v) => Number(v) || 0),
+  ]);
+
+  if (totalCount >= total) {
+    return { ok: false, status: 429, message: `今日のアプリ全体の利用回数の上限（${total}回）に達しました。明日またお試しください。` };
+  }
+  if (userCount >= perUser) {
+    return { ok: false, status: 429, message: `今日の利用回数の上限（${perUser}回）に達しました。明日またお試しください。` };
+  }
+
+  // 回数を1増やして記録する（2日たったら自動で消える）
+  // AIの呼び出しが失敗しても1回と数える（失敗をくり返して料金を使わせる攻撃も防ぐため）
+  const keep = { expirationTtl: 2 * 24 * 60 * 60 };
+  await Promise.all([
+    env.LIMITS.put(userKey, String(userCount + 1), keep),
+    env.LIMITS.put(totalKey, String(totalCount + 1), keep),
+  ]).catch(() => {
+    // 記録に失敗しても（同じ記録への書き込みが1秒に1回を超えたときなど）、判定自体は続ける
+  });
+
+  return { ok: true, remaining: perUser - userCount - 1 };
+}
+
+// 文字列を、元に戻せない短い記号の列（SHA-256 ハッシュの先頭16文字）に変える関数
+async function hashText(text) {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
 
 
 // ===== 共通の部品 =====
@@ -243,6 +313,7 @@ function corsHeaders(origin) {
     headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS';
     headers['Access-Control-Allow-Headers'] = 'Content-Type';
+    headers['Access-Control-Expose-Headers'] = 'X-Remaining-Today'; // アプリが残り回数を読めるようにする
     headers['Access-Control-Max-Age'] = '86400';
   }
   return headers;

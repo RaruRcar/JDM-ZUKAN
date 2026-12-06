@@ -265,6 +265,9 @@ sendButton.addEventListener('click', async () => {
       throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
     }
     showResult(data);
+    // 中継サーバーが教えてくれる「今日の残り回数」も表示する
+    const remaining = response.headers.get('X-Remaining-Today');
+    if (remaining !== null) resultUsage.textContent += `／今日の残り回数：${remaining}回`;
     showScreen('screen-result'); // 判定結果の画面に切り替える
   } catch (error) {
     sendStatus.textContent = error.name === 'AbortError'
@@ -794,7 +797,8 @@ async function makeSpec(forceAi) {
       createdAt: new Date().toISOString(),
     };
     await dbPut(entry); // 作った図鑑データを記録に保存する（次からはAIを呼ばない）
-    specStatus.textContent = '';
+    const remaining = response.headers.get('X-Remaining-Today');
+    specStatus.textContent = remaining !== null ? `AIの今日の残り回数：${remaining}回` : '';
     renderSpec(entry);
   } catch (error) {
     specStatus.textContent = error.name === 'AbortError'
