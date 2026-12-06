@@ -5,11 +5,13 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JDM図鑑（試作）</title>
-  <link rel="stylesheet" href="style.css">
+  <!-- ?v=0.3 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <link rel="stylesheet" href="style.css?v=0.3">
 </head>
 <body>
   <header class="app-header">
-    <h1>JDM図鑑 <small>試作版</small></h1>
+    <!-- 版の番号を画面に出しておくと、スマホで最新版が開けているか一目でわかる -->
+    <h1>JDM図鑑 <small>試作版 v0.3</small></h1>
   </header>
 
   <main>
@@ -17,11 +19,16 @@
     <section id="screen-camera" class="screen is-active">
       <h2>撮影</h2>
       <p class="hint">車全体が入るように撮ってください。ナンバーは次の手順でぼかします。</p>
+      <!-- ボタン1：カメラで撮る。capture="environment" はスマホの背面カメラを開く指定 -->
       <label class="big-button">
-        <!-- 撮影後は、この文字を「撮り直す」に書き換える -->
-        <span id="camera-label">カメラを起動</span>
-        <!-- capture="environment" はスマホの背面カメラを開く指定 -->
+        <span id="camera-label">カメラで撮る</span>
         <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
+      </label>
+
+      <!-- ボタン2：アルバムから選ぶ。capture を付けないと、写真ライブラリから選べる -->
+      <label class="big-button is-secondary">
+        アルバムから選ぶ
+        <input type="file" id="library-input" accept="image/*" hidden>
       </label>
 
       <!-- 撮った写真を表示する場所。写真が撮られるまでは hidden で隠しておく -->
@@ -53,6 +60,9 @@
     <button class="tab" data-screen="screen-zukan">図鑑</button>
   </nav>
 
-  <script src="app.js"></script>
+  <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
+  <p id="error-box" class="error-box" hidden></p>
+
+  <script src="app.js?v=0.3"></script>
 </body>
 </html>

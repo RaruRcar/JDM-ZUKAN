@@ -60,6 +60,24 @@ main {
   cursor: pointer;
 }
 
+/* 2つ目のボタンは、枠線だけの控えめな見た目にする */
+.big-button.is-secondary {
+  background: none;
+  border: 2px solid #e63946;
+  color: #e63946;
+}
+
+/* エラー表示（画面下のタブの上に赤く出す） */
+.error-box {
+  margin: 0 16px 16px;
+  padding: 12px;
+  font-size: 13px;
+  background: #3a1216;
+  border: 1px solid #e63946;
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+
 /* ===== 撮った写真 ===== */
 [hidden] {
   display: none !important; /* hidden を付けた部品は必ず隠す */

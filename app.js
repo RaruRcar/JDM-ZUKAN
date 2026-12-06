@@ -1,3 +1,22 @@
+// ===== エラーを画面に表示する仕組み =====
+// スマホには開発者ツールがないので、エラーが起きたら内容を画面の赤い枠に出す。
+const errorBox = document.getElementById('error-box');
+
+function showError(message) {
+  errorBox.textContent = `エラー：${message}`;
+  errorBox.hidden = false;
+}
+
+// プログラムの書き間違いなど、予想外のエラーを拾う
+window.addEventListener('error', (event) => {
+  showError(`${event.message}（${event.filename}の${event.lineno}行目）`);
+});
+// 「await」を使う処理の中で起きたエラーを拾う
+window.addEventListener('unhandledrejection', (event) => {
+  showError(String(event.reason));
+});
+
+
 // ===== 画面の切り替え =====
 // 下のタブを押すと、対応する画面(section)だけを表示する。
 
@@ -32,6 +51,7 @@ tabs.forEach((tab) => {
 const MAX_SIZE = 1024;
 
 const cameraInput = document.getElementById('camera-input');
+const libraryInput = document.getElementById('library-input');
 const cameraLabel = document.getElementById('camera-label');
 const photoArea = document.getElementById('photo-area');
 const photoCanvas = document.getElementById('photo-canvas');
@@ -39,11 +59,21 @@ const photoInfo = document.getElementById('photo-info');
 
 // 縮小した後の写真を入れておく箱。ステップ4（ぼかし）とステップ6（AIへ送る）で使う
 let currentPhoto = null;
+// 写真の出どころ（'camera' か 'library'）。後で「アプリで撮った写真だけ数える」などに使える
+let currentSource = null;
+
+// 2つのボタンのどちらでも、写真が来たら同じ処理（handlePhoto）を動かす
+cameraInput.addEventListener('change', () => handlePhoto(cameraInput, 'camera'));
+libraryInput.addEventListener('change', () => handlePhoto(libraryInput, 'library'));
 
 // 写真が撮られた（選ばれた）ときに動く処理
-cameraInput.addEventListener('change', async () => {
-  const file = cameraInput.files[0];
-  if (!file) return; // 撮影をキャンセルしたときは何もしない
+async function handlePhoto(input, source) {
+  const file = input.files[0];
+  if (!file) return; // 撮影や選択をキャンセルしたときは何もしない
+
+  // まず「処理中」と表示して、反応があったことがわかるようにする
+  photoInfo.textContent = '写真を読み込んでいます…';
+  photoArea.hidden = false;
 
   try {
     // 1. 写真のファイルを画像として読み込む
@@ -60,22 +90,23 @@ cameraInput.addEventListener('change', async () => {
 
     // 4. canvas の絵を JPEG（画質85%）のデータに変換して保存しておく
     currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', 0.85);
+    currentSource = source;
 
     // 5. 結果を画面に表示する（縮小できたか確認するため、前後の大きさも出す）
+    const sourceName = source === 'camera' ? 'カメラ' : 'アルバム';
     photoInfo.textContent =
-      `元の写真：${img.naturalWidth}×${img.naturalHeight}（${formatKB(file.size)}）` +
+      `【${sourceName}】元の写真：${img.naturalWidth}×${img.naturalHeight}（${formatKB(file.size)}）` +
       ` → 縮小後：${size.width}×${size.height}（${formatKB(currentPhoto.size)}）`;
-    photoArea.hidden = false;
     cameraLabel.textContent = '撮り直す';
   } catch (error) {
-    // 読み込みに失敗したとき（対応していない画像形式など）は、理由を表示する
-    photoInfo.textContent = `写真を読み込めませんでした：${error.message}`;
-    photoArea.hidden = false;
+    // 読み込みに失敗したとき（対応していない画像形式など）は、理由と形式を表示する
+    photoInfo.textContent =
+      `写真を読み込めませんでした：${error.message}（形式：${file.type || '不明'}）`;
   } finally {
     // 同じ写真をもう一度選んでも反応するように、選択状態を空に戻す
-    cameraInput.value = '';
+    input.value = '';
   }
-});
+}
 
 // 写真ファイルを <img> として読み込む関数（読み込みが終わるまで待てるように Promise で包む）
 function loadImage(file) {
