@@ -331,7 +331,7 @@ button.big-button:disabled {
 }
 
 .tab {
-  flex: 1; /* 3つのタブを同じ幅にする */
+  flex: 1; /* タブを同じ幅にする */
   padding: 16px 0;
   font-size: 15px;
   background: none;
@@ -512,14 +512,225 @@ button.big-button:disabled {
   margin-bottom: 8px;
 }
 
-.public-detail {
-  margin: 12px 0;
-  padding: 12px;
-  background: #1b1f25;
-  border-radius: 12px;
-}
 
 a.link-button {
   text-decoration: none;
   margin-top: 16px;
+}
+
+/* ===== みんなの投稿（フィード） ===== */
+.feed-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.feed-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.feed-card {
+  background: #1b1f25;
+  border-radius: 12px;
+  margin-bottom: 14px;
+  overflow: hidden;
+  padding-bottom: 10px;
+}
+
+.feed-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.feed-user {
+  color: #f2f2f2;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+.feed-meta {
+  font-size: 12px;
+  color: #9aa4b0;
+  white-space: nowrap;
+}
+
+.feed-photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: #111418;
+  cursor: pointer;
+}
+
+.feed-name {
+  padding: 10px 12px 0;
+  font-size: 17px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.feed-sub {
+  padding: 2px 12px 0;
+  font-size: 13px;
+  color: #9aa4b0;
+}
+
+.feed-status {
+  text-align: center;
+  min-height: 24px;
+}
+
+/* ===== 通報 ===== */
+.report-area {
+  margin-top: 20px;
+}
+
+.publish-form input[type="radio"] {
+  margin-top: 3px;
+  width: 20px;
+  height: 20px;
+}
+
+/* ===== 引き継ぎ・管理 ===== */
+.account-box {
+  margin-top: 20px;
+  background: #1b1f25;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.account-box summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.account-box .small-button {
+  margin: 8px 8px 0 0;
+}
+
+.handover-box {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #c9a227;
+  border-radius: 10px;
+  background: #2a2412;
+}
+
+.handover-box p {
+  margin: 0 0 6px;
+}
+
+.handover-form {
+  margin-top: 14px;
+}
+
+.mine-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+
+.mine-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #2a2f36;
+  font-size: 14px;
+}
+
+.mine-row .small-button {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.footer-links {
+  margin-top: 20px;
+  font-size: 13px;
+  text-align: center;
+  color: #9aa4b0;
+}
+
+a {
+  color: #7fb8ff;
+}
+
+/* ===== 規約ページ・管理ページ ===== */
+.doc-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px 16px 60px;
+  line-height: 1.8;
+}
+
+.doc-page h2 {
+  margin-top: 32px;
+  border-left: 4px solid #e63946;
+  padding-left: 8px;
+}
+
+.doc-page h3 {
+  margin-top: 20px;
+}
+
+.doc-page table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.doc-page th,
+.doc-page td {
+  border: 1px solid #2a2f36;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc-page textarea,
+.doc-page input[type="text"],
+.doc-page input[type="email"],
+.doc-page input[type="password"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px;
+  font-size: 16px;
+  color: #f2f2f2;
+  background: #1b1f25;
+  border: 1px solid #3a414b;
+  border-radius: 8px;
+}
+
+.admin-card {
+  background: #1b1f25;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.admin-card img {
+  width: 100%;
+  border-radius: 8px;
+}
+
+.admin-card .button-row {
+  flex-wrap: wrap;
+}
+
+.feed-head .small-button {
+  width: auto;
+  flex-shrink: 0;
+  padding: 8px 16px;
+}
+
+.handover-box {
+  margin-bottom: 12px;
 }

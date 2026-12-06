@@ -1016,6 +1016,7 @@ const PREFECTURES = ['北海道', '青森県', '岩手県', '宮城県', '秋田
   '岡山県', '広島県', '山口県', '徳島県', '香川県', '愛媛県', '高知県', '福岡県', '佐賀県', '長崎県', '熊本県',
   '大分県', '宮崎県', '鹿児島県', '沖縄県'];
 const publishArea = document.getElementById('publish-area');
+let justCreatedAccount = false; // 今、初めて公開した（公開IDと鍵ができた）ところか
 
 // 公開ID・鍵・ニックネームを、このブラウザに保存・読み出しする（使えないブラウザでも止まらないように）
 function loadAccount() {
@@ -1076,6 +1077,10 @@ function renderPublish(entry) {
     const stop = makeElement('button', 'small-button', '公開をやめる');
     stop.addEventListener('click', () => unpublishEntry(entry));
     publishArea.appendChild(stop);
+    if (justCreatedAccount) {
+      justCreatedAccount = false;
+      publishArea.appendChild(makeHandoverBox(loadAccount(), true));
+    }
     return;
   }
   // まだ公開していない：公開するボタン → 押すとフォームを出す
@@ -1132,6 +1137,22 @@ function showPublishForm(entry) {
     '写真のナンバーがぼかされていて、人の顔や家が分かるものが写っていないことを確認しました'));
   form.appendChild(okLabel);
 
+  // 利用規約とプライバシーポリシーへの同意（チェックしないと公開できない）
+  const termsLabel = makeElement('label', 'check');
+  const termsCheck = document.createElement('input');
+  termsCheck.type = 'checkbox';
+  termsCheck.name = 'agreed';
+  termsCheck.required = true;
+  termsLabel.appendChild(termsCheck);
+  const termsText = makeElement('span', '');
+  const termsLink = makeElement('a', '', '利用規約とプライバシーポリシー');
+  termsLink.href = 'terms.html';
+  termsLink.target = '_blank';
+  termsText.appendChild(termsLink);
+  termsText.appendChild(document.createTextNode('に同意します'));
+  termsLabel.appendChild(termsText);
+  form.appendChild(termsLabel);
+
   form.appendChild(makeElement('p', 'hint small',
     '公開した車は24時間後に、リンクを知っている人だけが見られるようになります。「公開をやめる」でいつでも消せます。'));
 
@@ -1170,11 +1191,15 @@ function showPublishForm(entry) {
       };
       const data = await postJson('publish', body);
       // 初めての公開なら、もらった公開IDと鍵を保存する
-      if (data.token) saveAccount({ userId: data.userId, token: data.token, nickname: data.nickname });
+      if (data.token) {
+        saveAccount({ userId: data.userId, token: data.token, nickname: data.nickname });
+        justCreatedAccount = true; // 引き継ぎコードのメモをお願いする
+      }
       entry.public = { userId: data.userId, entryId: data.entryId, publishAt: data.publishAt };
       await dbPut(entry);
       renderPublish(entry);
       updateShareBox();
+      renderAccountArea();
     } catch (error) {
       status.textContent = `公開できませんでした：${error.message}`;
       submit.disabled = false;
@@ -1232,7 +1257,6 @@ if (viewUserId) {
 
 async function showPublicZukan(userId) {
   showScreen('screen-public');
-  document.querySelector('.tab-bar').hidden = true; // 他の人の図鑑を見ているときは、下のタブを隠す
   const title = document.getElementById('public-title');
   const status = document.getElementById('public-status');
   const list = document.getElementById('public-list');
@@ -1258,7 +1282,7 @@ async function showPublicZukan(userId) {
       text.appendChild(makeElement('div', '', record.maker));
       if (record.prefecture) text.appendChild(makeElement('div', '', record.prefecture));
       card.appendChild(text);
-      card.addEventListener('click', () => showPublicDetail(record, img.src));
+      card.addEventListener('click', () => openPost(userId, record.id, { ...record, userId }, 'screen-public'));
       list.appendChild(card);
     });
   } catch (error) {
@@ -1267,22 +1291,66 @@ async function showPublicZukan(userId) {
   }
 }
 
-// 公開図鑑の1台分を表示する
-function showPublicDetail(record, photoUrl) {
-  const box = document.getElementById('public-detail');
-  box.innerHTML = '';
+// ===== 投稿1件の詳しい画面（みんなの投稿・公開図鑑から開く）=====
+const postContent = document.getElementById('post-content');
+const reportForm = document.getElementById('report-form');
+const reportOpen = document.getElementById('report-open');
+const reportStatus = document.getElementById('report-status');
+let currentPost = null;        // 今見ている投稿 { userId, entryId }
+let postReturnScreen = 'screen-feed'; // 「戻る」で帰る画面
+
+function photoUrlOf(userId, entryId) {
+  return new URL(`photo/${userId}/${entryId}`, WORKER_URL).toString();
+}
+
+// summary：すでに手元にある情報（一覧に出ていた分）。先にそれで表示して、続きをサーバーから読む
+async function openPost(userId, entryId, summary, fromScreen) {
+  currentPost = { userId, entryId };
+  postReturnScreen = fromScreen;
+  reportForm.hidden = true;
+  reportForm.reset();
+  reportOpen.hidden = false;
+  reportStatus.textContent = '';
+  renderPost(summary);
+  showScreen('screen-post');
+  window.scrollTo(0, 0);
+  try {
+    const response = await fetch(new URL(`e/${userId}/${entryId}`, WORKER_URL));
+    const data = await response.json().catch(() => null);
+    if (currentPost?.entryId !== entryId) return; // 読み込み中に別の投稿を開いた
+    if (!response.ok || !data) {
+      postContent.innerHTML = '';
+      postContent.appendChild(makeElement('p', 'hint', data?.error || 'この投稿は見られなくなりました。'));
+      reportOpen.hidden = true;
+      return;
+    }
+    renderPost({ ...summary, ...data });
+  } catch {
+    // 通信できなくても、一覧の情報だけで表示しておく
+  }
+}
+
+function renderPost(record) {
+  postContent.innerHTML = '';
   const img = document.createElement('img');
   img.className = 'result-photo';
-  img.src = photoUrl;
   img.alt = record.name;
-  box.appendChild(img);
-  box.appendChild(makeElement('h3', 'detail-title', fullName(record.maker, record.name)));
+  img.src = photoUrlOf(record.userId, record.id);
+  postContent.appendChild(img);
+  postContent.appendChild(makeElement('h2', 'detail-title', fullName(record.maker, record.name)));
+
+  const by = makeElement('p', 'hint');
+  const userLink = makeElement('a', '', `${record.nickname || '名無しの車好き'}さんの図鑑を見る`);
+  userLink.href = `${location.pathname}?u=${record.userId}`;
+  by.appendChild(userLink);
+  postContent.appendChild(by);
+
   const rows = [
     ['型式', record.model_code || '—'],
-    ['前期・中期・後期', record.period],
+    ['前期・中期・後期', record.period || '不明'],
     ['年代', record.years || '—'],
     ['見た場所', record.prefecture || '非公開'],
-    ['登録日', formatDate(record.createdAt)],
+    ['公開', record.publishAt ? timeAgo(record.publishAt) : '—'],
   ];
   if (record.memo) rows.push(['メモ', record.memo]);
   const table = makeElement('table', 'detail-table');
@@ -1294,7 +1362,270 @@ function showPublicDetail(record, photoUrl) {
     tbody.appendChild(tr);
   });
   table.appendChild(tbody);
-  box.appendChild(table);
-  box.hidden = false;
-  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  postContent.appendChild(table);
 }
+
+document.getElementById('post-back').addEventListener('click', () => showScreen(postReturnScreen));
+reportOpen.addEventListener('click', () => {
+  reportForm.hidden = false;
+  reportOpen.hidden = true;
+  reportForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.getElementById('report-cancel').addEventListener('click', () => {
+  reportForm.hidden = true;
+  reportOpen.hidden = false;
+});
+reportForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submit = reportForm.querySelector('button[type=submit]');
+  submit.disabled = true;
+  reportStatus.textContent = '送信中…';
+  try {
+    const data = await postJson('report', {
+      userId: currentPost.userId,
+      entryId: currentPost.entryId,
+      reason: reportForm.elements.namedItem('reason').value,
+      comment: reportForm.elements.namedItem('comment').value,
+    });
+    reportStatus.textContent = data.hidden
+      ? '通報しました。この投稿は非表示になりました。運営者が確認します。'
+      : '通報しました。運営者が確認します。ご協力ありがとうございます。';
+    if (data.hidden) {
+      // みんなの一覧からも消しておく
+      document.querySelectorAll(`[data-post="${currentPost.userId}/${currentPost.entryId}"]`).forEach((el) => el.remove());
+    }
+  } catch (error) {
+    reportStatus.textContent = `送れませんでした：${error.message}`;
+    submit.disabled = false;
+  }
+});
+
+// 「3時間前」のような表示にする
+function timeAgo(ms) {
+  const minutes = Math.floor((Date.now() - ms) / 60000);
+  if (minutes < 1) return 'たった今';
+  if (minutes < 60) return `${minutes}分前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}時間前`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}日前`;
+  return formatDate(new Date(ms).toISOString());
+}
+
+
+// ===== みんなの投稿（新しい順。下までスクロールすると続きを読み込む）=====
+const feedList = document.getElementById('feed-list');
+const feedStatus = document.getElementById('feed-status');
+const feed = { nextOffset: 0, loading: false, started: false };
+
+async function loadFeed(reset) {
+  if (feed.loading) return;
+  if (reset) {
+    feed.nextOffset = 0;
+    feedList.innerHTML = '';
+  }
+  if (feed.nextOffset === null) return; // もう続きはない
+  feed.loading = true;
+  feed.started = true;
+  feedStatus.textContent = '読み込み中…';
+  try {
+    const response = await fetch(new URL(`feed?offset=${feed.nextOffset}`, WORKER_URL));
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    data.items.forEach((item) => feedList.appendChild(makeFeedCard(item)));
+    feed.nextOffset = data.nextOffset;
+    if (feedList.children.length === 0) feedStatus.textContent = 'まだ投稿がありません。図鑑から車を公開してみましょう（24時間後にここに出ます）。';
+    else feedStatus.textContent = feed.nextOffset === null ? 'ここまでです' : '';
+  } catch (error) {
+    feedStatus.textContent = `読み込めませんでした：${error.message}`;
+  } finally {
+    feed.loading = false;
+  }
+}
+
+function makeFeedCard(item) {
+  const card = makeElement('li', 'feed-card');
+  card.dataset.post = `${item.userId}/${item.id}`;
+
+  const head = makeElement('div', 'feed-card-head');
+  const who = makeElement('a', 'feed-user', item.nickname || '名無しの車好き');
+  who.href = `${location.pathname}?u=${item.userId}`;
+  head.appendChild(who);
+  head.appendChild(makeElement('span', 'feed-meta',
+    [item.prefecture, timeAgo(item.publishAt)].filter(Boolean).join('・')));
+  card.appendChild(head);
+
+  const img = document.createElement('img');
+  img.className = 'feed-photo';
+  img.alt = item.name;
+  img.loading = 'lazy';
+  img.src = photoUrlOf(item.userId, item.id);
+  card.appendChild(img);
+
+  card.appendChild(makeElement('div', 'feed-name', fullName(item.maker, item.name)));
+  const sub = [item.model_code, item.period !== '不明' ? item.period : ''].filter(Boolean).join('・');
+  if (sub) card.appendChild(makeElement('div', 'feed-sub', sub));
+
+  const open = () => openPost(item.userId, item.id, item, 'screen-feed');
+  img.addEventListener('click', open);
+  card.querySelector('.feed-name').addEventListener('click', open);
+  return card;
+}
+
+// 「みんな」タブを初めて開いたときに読み込む
+document.querySelector('.tab[data-screen="screen-feed"]').addEventListener('click', () => {
+  if (!feed.started) loadFeed(true);
+});
+document.getElementById('feed-reload').addEventListener('click', () => loadFeed(true));
+
+// 一番下（feedStatus）が画面に見えたら、続きを読み込む
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver((items) => {
+    const visible = items.some((i) => i.isIntersecting);
+    const onFeed = document.getElementById('screen-feed').classList.contains('is-active');
+    if (visible && onFeed && feed.started && feed.nextOffset !== null) loadFeed(false);
+  }, { rootMargin: '400px' }).observe(feedStatus);
+}
+
+
+// ===== 公開の引き継ぎ・公開中の記録の管理 =====
+// 引き継ぎコード ＝「公開ID-鍵」。別のスマホやブラウザに入力すると、同じ公開図鑑を続けて使える。
+const accountArea = document.getElementById('account-area');
+
+function handoverCode(account) {
+  return `${account.userId}-${account.token}`;
+}
+
+// 引き継ぎコードを見せる箱。first が true なら「必ずメモして」と強く案内する
+function makeHandoverBox(account, first) {
+  const box = makeElement('div', 'handover-box');
+  box.appendChild(makeElement('p', '', first
+    ? '初めての公開ありがとうございます。下の「引き継ぎコード」を必ずメモしてください。'
+    : 'あなたの引き継ぎコード'));
+  box.appendChild(makeElement('p', 'hint small',
+    'スマホを変えたり、ブラウザのデータを消したりしても、このコードがあれば公開をやめたり続けたりできます。コードを知っている人はあなたの投稿を消せるので、他の人には見せないでください。'));
+  const input = document.createElement('input');
+  input.className = 'share-url';
+  input.readOnly = true;
+  input.value = handoverCode(account);
+  box.appendChild(input);
+  const copy = makeElement('button', 'small-button', 'コードをコピー');
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(input.value);
+      copy.textContent = 'コピーしました';
+    } catch {
+      input.select();
+    }
+  });
+  box.appendChild(copy);
+  return box;
+}
+
+function renderAccountArea() {
+  accountArea.innerHTML = '';
+  const account = loadAccount();
+
+  if (account) {
+    accountArea.appendChild(makeElement('p', '', `公開中のニックネーム：${account.nickname || ''}`));
+    const show = makeElement('button', 'small-button', '引き継ぎコードを表示');
+    show.addEventListener('click', () => {
+      show.replaceWith(makeHandoverBox(account, false));
+    });
+    accountArea.appendChild(show);
+
+    const manage = makeElement('button', 'small-button', '公開中の記録を見る');
+    const list = makeElement('ul', 'mine-list');
+    manage.addEventListener('click', () => loadMine(account, list, manage));
+    accountArea.appendChild(manage);
+    accountArea.appendChild(list);
+  }
+
+  // 引き継ぎコードの入力（別のスマホから引き継ぐとき）
+  const form = makeElement('form', 'publish-form handover-form');
+  const label = makeElement('label', '', '引き継ぎコードを入力（別のスマホ・ブラウザから引き継ぐとき）');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.name = 'code';
+  input.autocomplete = 'off';
+  input.placeholder = '例：abcd123456-xxxxxxxx…';
+  label.appendChild(input);
+  form.appendChild(label);
+  const submit = makeElement('button', 'small-button', '引き継ぐ');
+  submit.type = 'submit';
+  form.appendChild(submit);
+  const status = makeElement('p', 'hint');
+  form.appendChild(status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const match = input.value.trim().match(/^([a-z0-9]{6,20})-([a-z0-9]{16,64})$/);
+    if (!match) {
+      status.textContent = 'コードの形がちがいます。コピーしたものをそのまま貼り付けてください。';
+      return;
+    }
+    const [, userId, token] = match;
+    const current = loadAccount();
+    if (current && current.userId !== userId
+      && !window.confirm('このブラウザで使っている公開IDを、入力したコードのものに切り替えます。今の公開IDの引き継ぎコードをメモしていないと、今の公開IDの投稿は消せなくなります。よろしいですか？')) return;
+    status.textContent = '確認中…';
+    try {
+      const data = await postJson('mine', { userId, token });
+      saveAccount({ userId, token, nickname: data.nickname });
+      updateShareBox();
+      renderAccountArea();
+      accountArea.appendChild(makeElement('p', 'hint', `引き継ぎました（${data.nickname}さん、公開中 ${data.entries.length}台）。`));
+    } catch (error) {
+      status.textContent = `引き継げませんでした：${error.message}`;
+    }
+  });
+  accountArea.appendChild(form);
+}
+
+// 公開中の記録（公開待ち・非表示も含む）を一覧にして、ここから公開をやめられるようにする
+async function loadMine(account, list, button) {
+  button.disabled = true;
+  list.innerHTML = '';
+  list.appendChild(makeElement('li', 'hint', '読み込み中…'));
+  try {
+    const data = await postJson('mine', { userId: account.userId, token: account.token });
+    list.innerHTML = '';
+    if (data.banned) list.appendChild(makeElement('li', 'hint', 'この公開IDは利用停止されています。'));
+    if (data.entries.length === 0) list.appendChild(makeElement('li', 'hint', '公開中の記録はありません。'));
+    data.entries.forEach((record) => {
+      const li = makeElement('li', 'mine-row');
+      const state = record.hidden ? '非表示（運営者が確認中）' : (record.publishAt > Date.now() ? '公開待ち' : '公開中');
+      li.appendChild(makeElement('span', '', `${fullName(record.maker, record.name)}（${state}）`));
+      const stop = makeElement('button', 'small-button', '公開をやめる');
+      stop.addEventListener('click', async () => {
+        if (!window.confirm(`「${fullName(record.maker, record.name)}」の公開をやめます。よろしいですか？`)) return;
+        try {
+          await postJson('unpublish', { userId: account.userId, token: account.token, entryId: record.id });
+          await forgetPublicMark(record.id);
+          li.remove();
+        } catch (error) {
+          showError(`公開をやめられませんでした：${error.message}`);
+        }
+      });
+      li.appendChild(stop);
+      list.appendChild(li);
+    });
+  } catch (error) {
+    list.innerHTML = '';
+    list.appendChild(makeElement('li', 'hint', `読み込めませんでした：${error.message}`));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// このスマホの図鑑の中で、その公開記録に対応するものがあれば「公開中」の印を消す
+async function forgetPublicMark(publicEntryId) {
+  const entries = await dbGetAll();
+  for (const entry of entries) {
+    if (entry.public && entry.public.entryId === publicEntryId) {
+      delete entry.public;
+      await dbPut(entry);
+    }
+  }
+}
+
+renderAccountArea();

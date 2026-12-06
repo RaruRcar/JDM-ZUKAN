@@ -5,13 +5,13 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JDM図鑑（試作）</title>
-  <!-- ?v=0.11 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
-  <link rel="stylesheet" href="style.css?v=0.11">
+  <!-- ?v=0.12 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <link rel="stylesheet" href="style.css?v=0.12">
 </head>
 <body>
   <header class="app-header">
     <!-- 版の番号を画面に出しておくと、スマホで最新版が開けているか一目でわかる -->
-    <h1>JDM図鑑 <small>試作版 v0.11</small></h1>
+    <h1>JDM図鑑 <small>試作版 v0.12</small></h1>
   </header>
 
   <main>
@@ -52,6 +52,7 @@
           <button id="manual-entry" class="big-button" disabled>自分で車種を入力する</button>
           <button id="send-ai" class="big-button is-secondary" disabled>わからない車をAIで判定する</button>
           <p id="send-status" class="hint">ナンバーをぼかして「ぼかしを確定」を押すと、次に進めます。</p>
+          <p class="hint small">AI判定では、ぼかした後の写真が米国のAnthropic社に送られます（AIの学習には使われません）。<a href="terms.html#privacy">くわしく</a></p>
         </div>
       </div>
     </section>
@@ -85,6 +86,13 @@
       </div>
       <ul id="zukan-list" class="zukan-list"></ul>
       <p class="hint small">図鑑はこのスマホのブラウザの中だけに保存されます。ホーム画面に追加して使うと消えにくくなります。</p>
+
+      <!-- 公開の引き継ぎと管理（中身は app.js で作る） -->
+      <details class="account-box">
+        <summary>公開の引き継ぎ・公開中の記録の管理</summary>
+        <div id="account-area"></div>
+      </details>
+      <p class="footer-links"><a href="terms.html">利用規約・プライバシーポリシー</a> ／ <a href="terms.html#contact">お問い合わせ</a></p>
     </section>
 
     <!-- 画面4：図鑑に登録するフォーム（タブには出さず、ボタンから開く） -->
@@ -140,8 +148,43 @@
       <h2 id="public-title">公開図鑑</h2>
       <p id="public-status" class="hint"></p>
       <ul id="public-list" class="zukan-list"></ul>
-      <div id="public-detail" class="public-detail" hidden></div>
       <a class="big-button is-secondary link-button" href="./">自分も図鑑を作る</a>
+    </section>
+
+    <!-- 画面7：みんなの投稿（新しい順。下までスクロールすると続きを読み込む） -->
+    <section id="screen-feed" class="screen">
+      <div class="feed-head">
+        <h2>みんなの投稿</h2>
+        <button id="feed-reload" class="small-button">更新</button>
+      </div>
+      <p class="hint small">公開から24時間たった投稿が、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。</p>
+      <ul id="feed-list" class="feed-list"></ul>
+      <p id="feed-status" class="hint feed-status"></p>
+      <p class="footer-links"><a href="terms.html">利用規約・プライバシーポリシー</a> ／ <a href="terms.html#contact">お問い合わせ</a></p>
+    </section>
+
+    <!-- 画面8：投稿1件の詳しい画面（みんなの投稿・公開図鑑から開く） -->
+    <section id="screen-post" class="screen">
+      <button id="post-back" class="small-button back-button">← 戻る</button>
+      <div id="post-content"></div>
+      <div class="report-area">
+        <button id="report-open" class="small-button danger">この投稿を通報する</button>
+        <form id="report-form" class="publish-form" hidden>
+          <p><strong>通報の理由</strong></p>
+          <label class="check"><input type="radio" name="reason" value="plate" required><span>ナンバーが読める</span></label>
+          <label class="check"><input type="radio" name="reason" value="face"><span>人の顔・家・個人が分かるものが写っている</span></label>
+          <label class="check"><input type="radio" name="reason" value="mine"><span>自分（自分の車）が写っているので消してほしい</span></label>
+          <label class="check"><input type="radio" name="reason" value="notcar"><span>車と関係ない・不適切な写真</span></label>
+          <label class="check"><input type="radio" name="reason" value="other"><span>その他</span></label>
+          <label>くわしく（なくてもよい）<input type="text" name="comment" maxlength="300" placeholder="例：右下に別の車のナンバーが写っている"></label>
+          <p class="hint small">上の3つの理由の通報は、確認が終わるまで投稿をすぐ非表示にします。</p>
+          <div class="button-row">
+            <button type="button" id="report-cancel" class="small-button">やめる</button>
+            <button type="submit" class="small-button is-primary">通報する</button>
+          </div>
+          <p id="report-status" class="hint"></p>
+        </form>
+      </div>
     </section>
   </main>
 
@@ -150,11 +193,12 @@
     <button class="tab is-active" data-screen="screen-camera">撮影</button>
     <button class="tab" data-screen="screen-result">判定</button>
     <button class="tab" data-screen="screen-zukan">図鑑</button>
+    <button class="tab" data-screen="screen-feed">みんな</button>
   </nav>
 
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.11"></script>
+  <script src="app.js?v=0.12"></script>
 </body>
 </html>

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>管理｜JDM図鑑</title>
+  <link rel="stylesheet" href="style.css?v=0.12">
+</head>
+<body>
+  <header class="app-header">
+    <h1>JDM図鑑 <small>管理ページ（運営者用）</small></h1>
+  </header>
+
+  <main class="doc-page">
+    <!-- 合言葉は、Cloudflare の Secret「ADMIN_TOKEN」に入れたものと同じ文字列。このページには保存しない -->
+    <form id="login-form">
+      <label>管理者の合言葉
+        <input type="password" name="token" autocomplete="off" required>
+      </label>
+      <button type="submit" class="big-button">通報とお問い合わせを読み込む</button>
+      <p class="hint small">合言葉はこのタブを閉じると忘れます（sessionStorage に一時保存）。</p>
+    </form>
+    <p id="status" class="hint"></p>
+
+    <h2>通報された投稿 <small id="report-count" class="count"></small></h2>
+    <div id="reports"></div>
+
+    <h2>お問い合わせ <small id="contact-count" class="count"></small></h2>
+    <div id="contacts"></div>
+  </main>
+
+  <script>
+    const WORKER_URL = 'https://jdm-zukan-ai.easymicrosoft365.workers.dev/';
+    const statusText = document.getElementById('status');
+    let adminToken = '';
+    try { adminToken = sessionStorage.getItem('jdmzukan.admin') || ''; } catch { /* 使えなくてもよい */ }
+
+    // 中継サーバーの管理者用の機能を呼ぶ
+    async function callAdmin(path, body, asBlob) {
+      const response = await fetch(new URL(path, WORKER_URL), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminToken, ...body }),
+      });
+      if (asBlob && response.ok) return response.blob();
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || `エラー（${response.status}）`);
+      return data;
+    }
+
+    function el(tag, className, text) {
+      const e = document.createElement(tag);
+      if (className) e.className = className;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+
+    document.getElementById('login-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      adminToken = event.target.elements.namedItem('token').value.trim();
+      try { sessionStorage.setItem('jdmzukan.admin', adminToken); } catch { /* 使えなくてもよい */ }
+      load();
+    });
+
+    async function load() {
+      statusText.textContent = '読み込み中…';
+      try {
+        const data = await callAdmin('admin/list', {});
+        statusText.textContent = `読み込みました（${new Date().toLocaleString('ja-JP')}）`;
+        renderReports(data.reports, data.reasonNames);
+        renderContacts(data.contacts);
+      } catch (error) {
+        statusText.textContent = `読み込めませんでした：${error.message}`;
+      }
+    }
+
+    function renderReports(reports, reasonNames) {
+      const box = document.getElementById('reports');
+      box.innerHTML = '';
+      document.getElementById('report-count').textContent = `${reports.length}件`;
+      if (reports.length === 0) box.appendChild(el('p', 'hint', '通報はありません。'));
+      reports.sort((a, b) => (b.report?.lastAt || '').localeCompare(a.report?.lastAt || ''));
+      reports.forEach(({ userId, entryId, report, record, nickname }) => {
+        const card = el('div', 'admin-card');
+        if (!record) {
+          card.appendChild(el('p', '', `記録はすでにありません（${userId}/${entryId}）`));
+        } else {
+          const img = el('img');
+          img.alt = record.name;
+          callAdmin('admin/photo', { userId, entryId }, true)
+            .then((blob) => { img.src = URL.createObjectURL(blob); })
+            .catch(() => { img.alt = '写真を読み込めませんでした'; });
+          card.appendChild(img);
+          card.appendChild(el('h3', '', `${record.maker} ${record.name}`));
+          card.appendChild(el('p', 'hint',
+            `${nickname}さん ／ 公開ID ${userId} ／ ${record.prefecture || '場所なし'} ／ ${record.hidden ? '非表示中' : '表示中'}`));
+          if (record.memo) card.appendChild(el('p', '', `メモ：${record.memo}`));
+        }
+        const reasons = Object.entries(report?.reasons || {})
+          .map(([key, count]) => `${reasonNames[key] || key}：${count}人`).join('　');
+        card.appendChild(el('p', '', `通報：${reasons}（合計${report?.reporters?.length || 0}人）`));
+        (report?.comments || []).forEach((c) => {
+          card.appendChild(el('p', 'hint small', `「${c.text}」（${reasonNames[c.reason] || c.reason}）`));
+        });
+
+        const row = el('div', 'button-row');
+        const add = (label, action, cls, question) => {
+          const button = el('button', `small-button ${cls}`, label);
+          button.addEventListener('click', async () => {
+            if (!window.confirm(question)) return;
+            try {
+              await callAdmin('admin/action', { action, userId, entryId });
+              card.remove();
+              statusText.textContent = `「${label}」をしました。`;
+            } catch (error) {
+              statusText.textContent = `できませんでした：${error.message}`;
+            }
+          });
+          row.appendChild(button);
+        };
+        add('問題なし（表示に戻す）', 'restore', 'is-primary', 'この投稿を表示に戻し、通報の記録を消します。よろしいですか？');
+        add('この投稿を削除', 'delete', 'danger', 'この投稿を削除します。元に戻せません。よろしいですか？');
+        add('この人を利用停止', 'ban', 'danger', 'この人を利用停止にし、公開した記録を全部削除します。元に戻せません。よろしいですか？');
+        card.appendChild(row);
+        box.appendChild(card);
+      });
+    }
+
+    function renderContacts(contacts) {
+      const box = document.getElementById('contacts');
+      box.innerHTML = '';
+      document.getElementById('contact-count').textContent = `${contacts.length}件`;
+      if (contacts.length === 0) box.appendChild(el('p', 'hint', 'お問い合わせはありません。'));
+      contacts.sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+      contacts.forEach((c) => {
+        const card = el('div', 'admin-card');
+        card.appendChild(el('p', 'hint', `${new Date(c.at).toLocaleString('ja-JP')} ／ 返信先：${c.email || 'なし'} ／ 公開ID：${c.userId || 'なし'}`));
+        card.appendChild(el('p', '', c.message));
+        const done = el('button', 'small-button', '対応済みにする（消す）');
+        done.addEventListener('click', async () => {
+          if (!window.confirm('このお問い合わせを消します。よろしいですか？')) return;
+          try {
+            await callAdmin('admin/action', { action: 'done', contactKey: c.key });
+            card.remove();
+          } catch (error) {
+            statusText.textContent = `できませんでした：${error.message}`;
+          }
+        });
+        card.appendChild(done);
+        box.appendChild(card);
+      });
+    }
+
+    if (adminToken) load();
+  </script>
+</body>
+</html>
