@@ -60,6 +60,22 @@ main {
   cursor: pointer;
 }
 
+/* ===== 撮った写真 ===== */
+[hidden] {
+  display: none !important; /* hidden を付けた部品は必ず隠す */
+}
+
+.photo-area {
+  margin-top: 16px;
+}
+
+#photo-canvas {
+  display: block;
+  width: 100%; /* 画面の幅いっぱいに表示（中身の画素数は変えない） */
+  height: auto;
+  border-radius: 12px;
+}
+
 /* ===== 下のタブ ===== */
 .tab-bar {
   position: fixed;

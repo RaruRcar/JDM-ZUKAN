@@ -13,15 +13,22 @@
   </header>
 
   <main>
-    <!-- 画面1：撮影（中身はステップ3・4で作る） -->
+    <!-- 画面1：撮影（ステップ3で撮影と縮小、ステップ4でぼかしを作る） -->
     <section id="screen-camera" class="screen is-active">
       <h2>撮影</h2>
       <p class="hint">車全体が入るように撮ってください。ナンバーは次の手順でぼかします。</p>
       <label class="big-button">
-        カメラを起動
+        <!-- 撮影後は、この文字を「撮り直す」に書き換える -->
+        <span id="camera-label">カメラを起動</span>
         <!-- capture="environment" はスマホの背面カメラを開く指定 -->
         <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
       </label>
+
+      <!-- 撮った写真を表示する場所。写真が撮られるまでは hidden で隠しておく -->
+      <div id="photo-area" class="photo-area" hidden>
+        <canvas id="photo-canvas"></canvas>
+        <p id="photo-info" class="hint"></p>
+      </div>
     </section>
 
     <!-- 画面2：判定結果（中身はステップ7で作る） -->
