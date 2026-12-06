@@ -104,6 +104,7 @@ async function handlePhoto(input, source) {
     setConfirmed(false);
     redraw();
     blurStatus.textContent = 'まだぼかしは確定していません。';
+    autoBlur(); // ナンバーらしい場所を自動で探して、ぼかしの候補にする（スマホの中だけで動く）
 
     // 4. canvas の絵を JPEG（画質75%）のデータに変換して保存しておく
     currentPhoto = await canvasToBlob(photoCanvas, 'image/jpeg', JPEG_QUALITY);
@@ -122,6 +123,25 @@ async function handlePhoto(input, source) {
   } finally {
     // 同じ写真をもう一度選んでも反応するように、選択状態を空に戻す
     input.value = '';
+  }
+}
+
+// ===== ステップ4.5：ナンバーの自動検出（plate.js） =====
+// 見つけた場所をぼかしの四角として入れるだけ。確定は必ず人が「ぼかしを確定」で行う。
+function autoBlur() {
+  let found = [];
+  try {
+    found = window.jdmPlate ? window.jdmPlate.detectPlatesOnCanvas(baseCanvas) : [];
+  } catch (error) {
+    found = []; // 自動検出がうまく動かなくても、手でぼかせば使える
+  }
+  if (found.length > 0) {
+    blurRects = found.map(({ x, y, w, h }) => ({ x, y, w, h }));
+    redraw();
+    blurStatus.textContent = `ナンバーらしい場所を${found.length}か所見つけて、自動でぼかしました。` +
+      'ナンバーが全部隠れているか、必ず自分の目で確かめてください。ずれていたら「1つ戻す」で消して、指で囲み直してください。';
+  } else {
+    blurStatus.textContent = 'ナンバーを自動では見つけられませんでした。指でナンバーを囲んでぼかしてください。';
   }
 }
 
@@ -545,7 +565,7 @@ registerForm.addEventListener('submit', async (event) => {
   }
 });
 
-// 図鑑の一覧を作り直す関数
+// 図鑑の一覧を作り直す関数（同じ車種は1枠にまとめる）
 async function renderZukan() {
   const entries = await dbGetAll();
   entries.reverse(); // 新しく登録したものを上にする
@@ -554,36 +574,156 @@ async function renderZukan() {
   shownUrls = [];
   zukanList.innerHTML = '';
 
+  const groups = groupEntries(entries);
   zukanEmpty.hidden = entries.length > 0;
-  zukanCount.textContent = entries.length > 0 ? `${entries.length}台` : '';
+  zukanCount.textContent = entries.length > 0 ? `${groups.length}車種・${entries.length}台` : '';
 
   updateShareBox(); // 公開図鑑のリンクを表示する（公開したことがある人だけ）
 
-  entries.forEach((entry) => {
+  groups.forEach(({ key, items }) => {
+    const latest = items[0];
     const card = makeElement('li', 'zukan-card');
-    if (entry.photo) {
-      const img = document.createElement('img');
-      img.alt = entry.name;
-      img.addEventListener('error', () => img.replaceWith(missingPhoto())); // 中身が壊れていたとき
-      img.src = makeUrl(entry.photo);
-      card.appendChild(img);
-    } else {
-      card.appendChild(missingPhoto());
-    }
+    const withPhoto = items.find((item) => item.photo) || latest;
+    card.appendChild(cardPhoto(withPhoto, shownUrls));
+    if (items.length > 1) card.appendChild(makeElement('span', 'count-badge', `×${items.length}`));
 
     const text = makeElement('div', 'card-text');
-    text.appendChild(makeElement('div', 'card-name', entry.name));
-    text.appendChild(makeElement('div', '', entry.maker));
-    text.appendChild(makeElement('div', '', formatDate(entry.createdAt)));
+    text.appendChild(makeElement('div', 'card-name', stripMaker(latest.maker, latest.name)));
+    text.appendChild(makeElement('div', '', displayMaker(latest.maker)));
+    text.appendChild(makeElement('div', '', items.length > 1
+      ? `${items.length}回見た・最後 ${formatDate(latest.createdAt)}`
+      : formatDate(latest.createdAt)));
     card.appendChild(text);
 
-    card.addEventListener('click', () => openDetail(entry));
+    card.addEventListener('click', () => (items.length > 1 ? openGroup(key) : openEntry(latest.id, null)));
     zukanList.appendChild(card);
   });
 }
 
-// 1台分の詳しいページを開く関数
-function openDetail(entry) {
+// カードの写真部分（写真が読めないときは「写真が読めません」の枠）
+function cardPhoto(entry, urlList) {
+  if (!entry.photo) return missingPhoto();
+  const img = document.createElement('img');
+  img.alt = entry.name;
+  img.addEventListener('error', () => img.replaceWith(missingPhoto())); // 中身が壊れていたとき
+  const url = URL.createObjectURL(entry.photo);
+  urlList.push(url);
+  img.src = url;
+  return img;
+}
+
+// ----- 同じ車種をまとめる -----
+// 「メーカー＋車名」が同じなら同じ車種とみなす。型式や前期・後期の違いは、まとめた枠の中で見分ける。
+// 表記ゆれ（全角半角、空白、「ヴォ」と「ボ」、「Ⅷ」と「VIII」、「三菱自動車」と「三菱」など）は同じとみなす。
+const MAKER_ALIASES = [
+  ['トヨタ', ['toyota', 'トヨタ自動車']], ['日産', ['nissan', '日産自動車', 'ニッサン']],
+  ['ホンダ', ['honda', '本田', '本田技研', '本田技研工業']], ['マツダ', ['mazda', '東洋工業']],
+  ['三菱', ['mitsubishi', '三菱自動車', '三菱自動車工業', 'ミツビシ']], ['スバル', ['subaru', '富士重工', '富士重工業']],
+  ['スズキ', ['suzuki']], ['ダイハツ', ['daihatsu', 'ダイハツ工業']], ['レクサス', ['lexus']],
+  ['いすゞ', ['isuzu', 'いすず', 'イスズ']], ['光岡', ['mitsuoka', '光岡自動車']],
+];
+
+function normalizeText(value) {
+  return String(value || '')
+    .normalize('NFKC') // 全角英数字→半角、「Ⅷ」→「VIII」など
+    .toLowerCase()
+    .replace(/ヴァ/g, 'バ').replace(/ヴィ/g, 'ビ').replace(/ヴェ/g, 'ベ').replace(/ヴォ/g, 'ボ').replace(/ヴ/g, 'ブ')
+    .replace(/[\s・･\-‐－—–_.。、,]/g, '');
+}
+
+function normalizeMaker(maker) {
+  const m = normalizeText(maker);
+  for (const [name, aliases] of MAKER_ALIASES) {
+    if (m === normalizeText(name) || aliases.some((alias) => normalizeText(alias) === m)) return normalizeText(name);
+  }
+  return m;
+}
+
+// まとめた枠に出すメーカー名（「MITSUBISHI」「三菱自動車」などは「三菱」にそろえる）
+function displayMaker(maker) {
+  const m = normalizeText(maker);
+  const hit = MAKER_ALIASES.find(([name, aliases]) => m === normalizeText(name) || aliases.some((alias) => normalizeText(alias) === m));
+  return hit ? hit[0] : maker;
+}
+
+function groupKey(entry) {
+  return `${normalizeMaker(entry.maker)}|${normalizeText(stripMaker(entry.maker, entry.name))}`;
+}
+
+// 新しい順の記録を、車種ごとの束にする（束の並びも、いちばん新しい記録の順）
+function groupEntries(entries) {
+  const map = new Map();
+  entries.forEach((entry) => {
+    const key = groupKey(entry);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(entry);
+  });
+  return [...map].map(([key, items]) => ({ key, items }));
+}
+
+// まとめた枠を開く：同じ車種の記録を並べる
+let currentGroupKey = null;
+let groupUrls = [];
+async function openGroup(key) {
+  const items = (await dbGetAll()).reverse().filter((entry) => groupKey(entry) === key);
+  if (items.length === 0) { showScreen('screen-zukan'); return; }
+  if (items.length === 1) { openDetail(items[0], null); return; } // 1台だけになっていた
+  currentGroupKey = key;
+  groupUrls.forEach((url) => URL.revokeObjectURL(url));
+  groupUrls = [];
+
+  const latest = items[0];
+  document.getElementById('group-title').textContent = `${displayMaker(latest.maker)} ${stripMaker(latest.maker, latest.name)}`;
+  const first = items[items.length - 1];
+  document.getElementById('group-sub').textContent =
+    `${items.length}回見た／はじめて：${formatDate(first.createdAt)}／最後：${formatDate(latest.createdAt)}`;
+
+  const list = document.getElementById('group-list');
+  list.innerHTML = '';
+  items.forEach((entry) => {
+    const card = makeElement('li', 'zukan-card');
+    card.appendChild(cardPhoto(entry, groupUrls));
+    const text = makeElement('div', 'card-text');
+    text.appendChild(makeElement('div', 'card-name', formatDate(entry.createdAt)));
+    const detail = [entry.model_code, entry.period !== '不明' ? entry.period : ''].filter(Boolean).join('・');
+    if (detail) text.appendChild(makeElement('div', '', detail));
+    text.appendChild(makeElement('div', '', entry.place || '場所の記録なし'));
+    if (entry.public) text.appendChild(makeElement('div', 'card-public', '公開中'));
+    card.appendChild(text);
+    card.addEventListener('click', () => openEntry(entry.id, key));
+    list.appendChild(card);
+  });
+  showScreen('screen-group');
+}
+
+document.getElementById('group-back').addEventListener('click', () => {
+  currentGroupKey = null;
+  showScreen('screen-zukan');
+});
+
+// 詳しいページから戻る先（まとめた枠から開いたなら、その枠に戻る）
+let detailFromGroup = null;
+async function leaveDetail() {
+  if (detailFromGroup) {
+    const key = detailFromGroup;
+    detailFromGroup = null;
+    await openGroup(key); // 1台だけになっていたら、その1台の詳しいページを開く
+    return;
+  }
+  showScreen('screen-zukan');
+}
+
+// 一覧から開くときは、データベースから最新の中身を読み直してから開く（図鑑データを直した直後でも古くならない）
+async function openEntry(id, fromGroup) {
+  const entry = (await dbGetAll()).find((e) => e.id === id);
+  if (entry) openDetail(entry, fromGroup);
+  else await renderZukan();
+}
+
+// 1台分の詳しいページを開く関数（fromGroup：まとめた枠から開いたときの、その枠の見分け用の名前）
+function openDetail(entry, fromGroup) {
+  detailFromGroup = fromGroup || null;
+  document.getElementById('detail-back').textContent = fromGroup ? '← 同じ車種の一覧に戻る' : '← 図鑑に戻る';
   detailEntryId = entry.id;
   detailEntry = entry;
   setPhoto(document.getElementById('detail-photo'), entry.photo);
@@ -620,7 +760,7 @@ function openDetail(entry) {
 }
 
 document.getElementById('detail-back').addEventListener('click', () => {
-  showScreen('screen-zukan');
+  leaveDetail();
 });
 
 // 「この記録を削除」：確認してから消す
@@ -635,7 +775,7 @@ document.getElementById('detail-delete').addEventListener('click', async () => {
   cloudSyncSoon();
   detailEntryId = null;
   await renderZukan();
-  showScreen('screen-zukan');
+  await leaveDetail();
 });
 
 // 写真が読めない記録のための「写真なし」の枠
@@ -806,7 +946,8 @@ const SPEC_GROUPS = [
     ['grade', '対象グレード', 'この表の数値がどのグレードのものか'],
     ['sales_period', '販売期間', '新車で売られていた期間'],
     ['price_new', '新車価格', '発売当時の値段'],
-    ['production', '生産台数', '作られた台数（少ないほどレア）'],
+    ['@used', '中古車の相場', '今、中古で買うときの値段の目安'],
+    ['production', '生産・販売台数', '作られた（売れた）台数。少ないほどレア'],
   ]],
   ['エンジンと走り', [
     ['engine', 'エンジン', 'エンジンの型式と形式'],
@@ -886,6 +1027,7 @@ async function makeSpec(forceAi) {
       model: data.model,
       usage: data.usage,
       ratingScale: data.ratingScale || 5, // 100点満点か、以前の5段階か
+      specVersion: data.specVersion || 1, // 2＝評価の根拠と中古相場がある版
       createdAt: new Date().toISOString(),
     };
     entry.dirty = true; // サーバーにも送る
@@ -924,11 +1066,18 @@ function renderSpec(entry) {
   specButton.hidden = true;
   specContent.hidden = false;
   const spec = entry.spec.result;
+  const original = entry.spec.aiResult || null; // 手で直す前のAIの値（直したことがあるときだけ）
+  const edited = editedParts(entry.spec);
 
   // 注意書き（AIが作った下書きであること）
   specContent.appendChild(makeElement('p', 'ai-notice',
     'このページの内容はAIが作った下書きです。数値が間違っていることがあります。' +
-    '「不明」はAIが確かな情報を持っていなかった項目です。'));
+    '「不明」はAIが確かな情報を持っていなかった項目です。' +
+    (original ? '「✎」の付いた値は、あなたが手で直した値です。' : '')));
+  if ((entry.spec.specVersion || 1) < 2) {
+    specContent.appendChild(makeElement('p', 'hint small',
+      '前の版で作ったデータなので、点数の根拠と中古車の相場がありません。下の「AIでもう一度作り直す」で追加されます。'));
+  }
 
   // ひとことで
   specContent.appendChild(makeElement('h3', 'section-title', 'ひとことで'));
@@ -941,6 +1090,23 @@ function renderSpec(entry) {
   specContent.appendChild(makeElement('p', 'hint small', scale === 100
     ? 'すべての車を同じものさしで採点した100点満点の目安（AIの評価）です。速さは、レーシングカーが100点、高性能スポーツカーが60点くらいになるように採点しています。'
     : '以前の版で作った5段階の評価です。「AIでもう一度作り直す」を押すと、100点満点の評価になります。'));
+
+  // 点数の根拠（v0.15〜のデータだけ）
+  if (spec.rating_reasons) {
+    specContent.appendChild(makeElement('h3', 'section-title', 'なぜこの点数？'));
+    const list = makeElement('ul', 'reason-list');
+    RATING_AXES.forEach(([key, label]) => {
+      const li = document.createElement('li');
+      const head = makeElement('strong', '', `${label} ${spec.ratings?.[key] ?? '—'}点`);
+      if (edited.ratings.includes(key)) head.appendChild(makeElement('span', 'edited-mark', ' ✎'));
+      li.appendChild(head);
+      let reason = spec.rating_reasons[key] || '根拠の説明はありません。';
+      if (edited.ratings.includes(key)) reason += `（この説明は、AIが付けた元の点数 ${original.ratings[key]}点 の根拠です）`;
+      li.appendChild(makeElement('p', '', reason));
+      list.appendChild(li);
+    });
+    specContent.appendChild(list);
+  }
 
   // 特徴
   if (spec.highlights && spec.highlights.length > 0) {
@@ -957,15 +1123,19 @@ function renderSpec(entry) {
     const table = makeElement('table', 'spec-table');
     const tbody = document.createElement('tbody');
     fields.forEach(([key, label, explain]) => {
-      // 「@pwr」はAIの答えではなく、アプリが表の数値から計算する項目
-      const value = key === '@pwr'
-        ? powerWeightText(spec.specs)
-        : (spec.specs && spec.specs[key]) || '不明';
       const tr = document.createElement('tr');
       const th = makeElement('th', '', label);
       th.appendChild(makeElement('small', '', explain));
       tr.appendChild(th);
-      tr.appendChild(makeElement('td', value === '不明' ? 'unknown' : '', value));
+      if (key === '@used') {
+        tr.appendChild(usedPriceCell(entry, spec, edited));
+      } else {
+        // 「@pwr」はAIの答えではなく、アプリが表の数値から計算する項目
+        const value = key === '@pwr' ? powerWeightText(spec.specs) : (spec.specs && spec.specs[key]) || '不明';
+        const td = makeElement('td', value === '不明' ? 'unknown' : '', value);
+        if (edited.specs.includes(key)) td.appendChild(makeElement('span', 'edited-mark', ' ✎'));
+        tr.appendChild(td);
+      }
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
@@ -978,16 +1148,184 @@ function renderSpec(entry) {
     specContent.appendChild(makeElement('p', 'hint', spec.uncertain));
   }
 
-  // 作った日・料金と、作り直すボタン
+  // 作った日・料金と、直す／戻す／作り直すボタン
   const footer = makeElement('div', 'spec-footer');
   const madeBy = entry.spec.reused ? '同じ車種のデータを使い回し（0円）' : makeUsageText(entry.spec.model, entry.spec.usage);
-  footer.appendChild(makeElement('p', 'hint small', `作成：${formatDate(entry.spec.createdAt)}／${madeBy}`));
+  footer.appendChild(makeElement('p', 'hint small', `作成：${formatDate(entry.spec.createdAt)}／${madeBy}` +
+    (entry.spec.editedAt ? `／手で直した日：${formatDate(entry.spec.editedAt)}` : '')));
+  const row = makeElement('div', 'button-row');
+  const editButton = makeElement('button', 'small-button', '数値を手で直す');
+  editButton.addEventListener('click', () => showSpecEditor(entry));
+  row.appendChild(editButton);
+  if (original) {
+    const resetButton = makeElement('button', 'small-button', 'AIの値に戻す');
+    resetButton.addEventListener('click', async () => {
+      if (!window.confirm('手で直した値をすべて消して、AIが作った値に戻します。よろしいですか？')) return;
+      const next = { ...entry.spec, result: original };
+      delete next.aiResult;
+      delete next.editedAt;
+      await saveSpecToSameCars(entry, next);
+      specStatus.textContent = 'AIの値に戻しました。';
+    });
+    row.appendChild(resetButton);
+  }
   const redo = makeElement('button', 'small-button', 'AIでもう一度作り直す');
   redo.addEventListener('click', () => {
-    if (window.confirm('AIで作り直します（1〜2円ほどかかります）。よろしいですか？')) makeSpec(true);
+    const lost = original ? '手で直した値は消えます。' : '';
+    if (window.confirm(`AIで作り直します（1〜2円ほどかかります）。${lost}よろしいですか？`)) makeSpec(true);
   });
-  footer.appendChild(redo);
+  row.appendChild(redo);
+  footer.appendChild(row);
   specContent.appendChild(footer);
+}
+
+// 中古車の相場の欄（相場、注意書き、最新の相場を調べるリンク）
+function usedPriceCell(entry, spec, edited) {
+  const td = document.createElement('td');
+  if (spec.price_used === undefined) {
+    td.className = 'unknown';
+    td.textContent = 'この版のデータにはありません';
+    return td;
+  }
+  const value = spec.price_used || '不明';
+  const main = makeElement('div', value === '不明' ? 'unknown' : '', value);
+  if (edited.specs.includes('price_used')) main.appendChild(makeElement('span', 'edited-mark', ' ✎'));
+  td.appendChild(main);
+  if (spec.on_sale_new === true) td.appendChild(makeElement('small', 'price-note', '今も新車で買えます（AIの知識の時点）'));
+  if (spec.on_sale_new === false) td.appendChild(makeElement('small', 'price-note', '生産終了。今は中古でしか買えません'));
+  if (spec.price_used_note) td.appendChild(makeElement('small', 'price-note', spec.price_used_note));
+  td.appendChild(makeElement('small', 'price-note', 'AIの知識による目安です。今の相場は必ず中古車サイトで確かめてください。'));
+  const link = makeElement('a', 'price-link', '今の相場を検索する');
+  link.href = `https://www.google.com/search?q=${encodeURIComponent(`${fullName(entry.maker, entry.name)} 中古車 相場`)}`;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  td.appendChild(link);
+  return td;
+}
+
+// 手で直した項目の一覧（AIの元の値と比べる）
+function editedParts(specData) {
+  const original = specData?.aiResult;
+  const result = specData?.result;
+  if (!original || !result) return { specs: [], ratings: [] };
+  const specs = SPEC_EDIT_FIELDS.filter(([key]) => specValue(result, key) !== specValue(original, key)).map(([key]) => key);
+  const ratings = RATING_AXES.filter(([key]) => Number(result.ratings?.[key]) !== Number(original.ratings?.[key])).map(([key]) => key);
+  return { specs, ratings };
+}
+
+// 手で直せる表の項目：[データの名前, 表示名]（price_used・price_used_note は表の外の項目）
+const SPEC_EDIT_FIELDS = [
+  ...SPEC_GROUPS.flatMap(([, fields]) => fields).filter(([key]) => !key.startsWith('@')).map(([key, label]) => [key, label]),
+  ['price_used', '中古車の相場'],
+  ['price_used_note', '中古車の相場の注意書き'],
+];
+const TOP_LEVEL_SPEC_KEYS = ['price_used', 'price_used_note'];
+
+function specValue(result, key) {
+  const value = TOP_LEVEL_SPEC_KEYS.includes(key) ? result?.[key] : result?.specs?.[key];
+  return String(value ?? '');
+}
+
+// 「数値を手で直す」のフォーム
+function showSpecEditor(entry) {
+  const spec = entry.spec.result;
+  const fromFive = (entry.spec.ratingScale || 5) !== 100; // 以前の5段階なら、100点満点に直して編集する
+  specContent.innerHTML = '';
+  const form = makeElement('form', 'spec-editor');
+  form.appendChild(makeElement('p', 'hint', '直したい値だけ書き換えて「保存する」を押してください。同じ車種の記録すべてに反映されます。' +
+    'AIが作った元の値は残るので、あとで「AIの値に戻す」もできます。'));
+
+  form.appendChild(makeElement('h3', 'section-title', '点数（0〜100点）'));
+  RATING_AXES.forEach(([key, label]) => {
+    const start = Math.round((Number(spec.ratings?.[key]) || 0) * (fromFive ? 20 : 1));
+    const row = makeElement('label', 'rating-edit');
+    row.appendChild(makeElement('span', 'rating-edit-label', label));
+    const range = document.createElement('input');
+    range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '1'; range.value = String(start);
+    const number = document.createElement('input');
+    number.type = 'number'; number.min = '0'; number.max = '100'; number.step = '1'; number.value = String(start);
+    number.name = `rating_${key}`;
+    number.inputMode = 'numeric';
+    range.addEventListener('input', () => { number.value = range.value; });
+    number.addEventListener('input', () => { range.value = String(clampScore(number.value)); });
+    row.appendChild(range);
+    row.appendChild(number);
+    form.appendChild(row);
+  });
+
+  form.appendChild(makeElement('h3', 'section-title', '表の値'));
+  form.appendChild(makeElement('p', 'hint small', '単位も付けて書いてください（例：280馬力、1,260kg）。パワーウェイトレシオは、車両重量と最高出力から自動で計算します。'));
+  SPEC_EDIT_FIELDS.forEach(([key, label]) => {
+    const row = makeElement('label', 'spec-edit');
+    row.appendChild(makeElement('span', '', label));
+    const input = document.createElement('input');
+    input.name = `spec_${key}`;
+    input.maxLength = 120;
+    input.value = specValue(spec, key);
+    row.appendChild(input);
+    form.appendChild(row);
+  });
+
+  const buttons = makeElement('div', 'button-row');
+  const cancel = makeElement('button', 'small-button', 'やめる');
+  cancel.type = 'button';
+  cancel.addEventListener('click', () => renderSpec(entry));
+  const save = makeElement('button', 'small-button is-primary', '保存する');
+  save.type = 'submit';
+  buttons.appendChild(cancel);
+  buttons.appendChild(save);
+  form.appendChild(buttons);
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const read = (name) => form.elements.namedItem(name).value.trim();
+    const result = JSON.parse(JSON.stringify(spec)); // 中身を丸ごと写してから書き換える
+    result.ratings = { ...(result.ratings || {}) };
+    result.specs = { ...(result.specs || {}) };
+    RATING_AXES.forEach(([key]) => { result.ratings[key] = clampScore(read(`rating_${key}`)); });
+    SPEC_EDIT_FIELDS.forEach(([key]) => {
+      const value = read(`spec_${key}`) || (key === 'price_used_note' ? '' : '不明');
+      if (TOP_LEVEL_SPEC_KEYS.includes(key)) result[key] = value; else result.specs[key] = value;
+    });
+
+    // AIの元の値を、はじめて直すときに取っておく（5段階だったものは100点満点にそろえる）
+    let aiResult = entry.spec.aiResult || JSON.parse(JSON.stringify(spec));
+    if (fromFive) {
+      aiResult = { ...aiResult, ratings: Object.fromEntries(RATING_AXES.map(([key]) => [key, Math.round((Number(aiResult.ratings?.[key]) || 0) * 20)])) };
+    }
+    const next = { ...entry.spec, result, aiResult, ratingScale: 100, editedAt: new Date().toISOString() };
+    if (!editedParts(next).specs.length && !editedParts(next).ratings.length) {
+      // 何も変わっていない（AIの値と同じ）なら、元の値を持つ必要はない
+      delete next.aiResult;
+      delete next.editedAt;
+    }
+    save.disabled = true;
+    await saveSpecToSameCars(entry, next);
+    specStatus.textContent = '保存しました。';
+  });
+
+  specContent.appendChild(form);
+  specContent.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+function clampScore(value) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+}
+
+// 図鑑データを、この記録と「同じ車種」（使い回しと同じ見分け方）の記録すべてに保存する
+async function saveSpecToSameCars(entry, nextSpec) {
+  const all = await dbGetAll();
+  for (const other of all) {
+    if (other.id !== entry.id && !(other.spec && carKey(other) === carKey(entry))) continue;
+    other.spec = other.id === entry.id ? nextSpec : { ...nextSpec, reused: true };
+    other.dirty = true; // サーバーにも送る
+    await dbPut(other);
+  }
+  entry.spec = nextSpec;
+  entry.dirty = true;
+  cloudSyncSoon();
+  renderSpec(entry);
 }
 
 // 5角形のレーダーチャートを SVG で描く関数

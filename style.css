@@ -816,3 +816,73 @@ a {
   line-height: 1.6;
 }
 .photo-missing[hidden] { display: none; }
+
+/* ===== v0.15：同じ車種のまとめ・図鑑データの根拠と価格・手で直す ===== */
+.zukan-card { position: relative; }
+.count-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 12px;
+  font-weight: bold;
+}
+.card-public { color: #4caf50; }
+
+.reason-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+}
+.reason-list li {
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: #1b1f25;
+  border: 1px solid #2a2f36;
+  border-radius: 10px;
+}
+.reason-list p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #c9d1d9;
+}
+.edited-mark { color: #f4a261; font-weight: bold; }
+.price-note {
+  display: block;
+  margin-top: 4px;
+  color: #9aa4b0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.price-link {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #7cc4ff;
+}
+
+.spec-editor .rating-edit,
+.spec-editor .spec-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.spec-editor .rating-edit-label { width: 7em; flex: none; }
+.spec-editor .rating-edit input[type=range] { flex: 1; min-width: 0; }
+.spec-editor .rating-edit input[type=number] { width: 4.5em; flex: none; }
+.spec-editor .spec-edit { flex-direction: column; align-items: stretch; gap: 2px; }
+.spec-editor input[type=number],
+.spec-editor .spec-edit input {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #3a414b;
+  background: #11151a;
+  color: #f2f2f2;
+  font-size: 16px; /* 16px未満だと iPhone で入力時に画面が拡大される */
+}

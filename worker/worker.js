@@ -123,6 +123,12 @@ const SPEC_PROMPT = `あなたは日本車、特にJDMに詳しい自動車ラ�
   ease（運転のしやすさ。大きさ、視界、操作の重さ）：100＝小さくて見晴らしの良いAT車／50＝普通の乗用車／10＝運転に高い技術がいる（レーシングカーなど）
   practicality（実用性。乗れる人数と荷物）：100＝ミニバン級／60＝4ドアセダン／30＝後ろの席が狭いクーペ／10＝2人乗り／0＝公道を走れない競技車
   rarity（今見かけるめずらしさ）：100＝世界に数台以下／80＝数百台／60＝数千台／40＝数万台作られたが今は少ない／20＝今もよく見かける
+- rating_reasons は、5つの点数それぞれの根拠を1〜2文で書く。使った数値と計算を必ず入れる（例 speed：「1,260kg÷280馬力＝約4.5kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）に入るので62点」、rarity：「生産台数は約○台（○年〜○年）。今も街でときどき見かけるので45点」）。数値を知らないときは、その旨と何を手がかりにしたかを書く。
+- production は、作られた台数（または国内で売れた台数）を書き、何の数字かを括弧で付ける（例：「約1万1,000台（国内販売、メーカー発表）」）。知らなければ「不明」。
+- price_new は、発売当時の新車価格。年と条件を付ける（例：「399万円（1999年・東京地区・消費税抜き）」）。売り物でない競技車などは「市販されていない」と書く。
+- on_sale_new は、あなたの知識の時点で、その車がまだ新車で買えるなら true、生産終了なら false。
+- price_used は、中古車として買うときの相場の目安を、値段の幅で書く（例：「約350万〜800万円」）。旧車・限定車・人気車は、新車価格より高いこともそのまま書く。市場にほとんど出ない車は「市場にほとんど出ない」と書く。わからなければ「不明」。
+- price_used_note は、その相場が何年ごろのあなたの知識か、走行距離・状態・グレードでどれくらい変わるかを1文で書く（例：「2025年ごろの知識。状態の良いMT車ほど高い」）。
 - uncertain には、自信がない項目や、資料によって数値が違う項目を書く。なければ空文字。`;
 
 const SPEC_FIELDS = [
@@ -154,9 +160,18 @@ const SPEC_SCHEMA = {
       required: ['speed', 'economy', 'ease', 'practicality', 'rarity'],
       additionalProperties: false,
     },
+    rating_reasons: {
+      type: 'object',
+      properties: Object.fromEntries(['speed', 'economy', 'ease', 'practicality', 'rarity'].map((key) => [key, { type: 'string' }])),
+      required: ['speed', 'economy', 'ease', 'practicality', 'rarity'],
+      additionalProperties: false,
+    },
+    on_sale_new: { type: 'boolean' },
+    price_used: { type: 'string' },
+    price_used_note: { type: 'string' },
     uncertain: { type: 'string' },
   },
-  required: ['summary', 'highlights', 'specs', 'ratings', 'uncertain'],
+  required: ['summary', 'highlights', 'specs', 'ratings', 'rating_reasons', 'on_sale_new', 'price_used', 'price_used_note', 'uncertain'],
   additionalProperties: false,
 };
 
@@ -180,7 +195,8 @@ async function handleSpec(request, env, cors) {
   ].join('／');
   const content = [{ type: 'text', text: SPEC_PROMPT.replace('{CAR}', car) }];
   // ratingScale：採点が100点満点であることをアプリに伝える（以前の版は5段階だったため）
-  return callClaude(env, cors, content, SPEC_SCHEMA, 2000, { ratingScale: 100 });
+  // specVersion：2＝評価の根拠と中古相場が入った版（v0.15〜）
+  return callClaude(env, cors, content, SPEC_SCHEMA, 3500, { ratingScale: 100, specVersion: 2 });
 }
 
 
@@ -593,7 +609,7 @@ async function handleMyList(request, env, cors, me) {
   const entries = results.map((r) => ({
     id: r.id,
     data: JSON.parse(r.data),
-    spec: r.spec ? JSON.parse(r.spec) : null,
+    spec: parseSpec(r.spec),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     hasPhoto: !!r.has_photo,
@@ -624,6 +640,12 @@ function cleanEntryData(d) {
   };
 }
 
+// 保存した図鑑データを読む（壊れていたら「なし」にして、一覧全体が読めなくなるのを防ぐ）
+function parseSpec(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
 // POST /my/save … 1台を保存する。id がなければ新しく作る。photo（Base64のJPEG）は新しく作るときに付ける
 async function handleMySave(request, env, cors, me) {
   const body = await request.json().catch(() => null);
@@ -632,7 +654,9 @@ async function handleMySave(request, env, cors, me) {
   if (!user) return json({ error: '先にアカウントの準備が必要です（もう一度ログインしてください）' }, 400, cors);
   const data = cleanEntryData(body.data);
   if (!data.maker || !data.name) return json({ error: 'メーカーと車名が必要です' }, 400, cors);
-  const spec = body.spec && typeof body.spec === 'object' ? JSON.stringify(body.spec).slice(0, 20000) : null;
+  // 図鑑データ（手で直した値とAIの元の値を含む）。途中で切るとJSONが壊れるので、大きすぎるときは断る
+  const spec = body.spec && typeof body.spec === 'object' ? JSON.stringify(body.spec) : null;
+  if (spec && spec.length > 40000) return json({ error: '図鑑データが大きすぎます' }, 413, cors);
   const now = Date.now();
 
   // 更新（写真はそのまま）
