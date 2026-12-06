@@ -1,0 +1,4 @@
+# 秘密の情報が入るファイルは、GitHubに上げない
+.env
+.dev.vars
+node_modules/

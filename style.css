@@ -1,0 +1,87 @@
+/* ===== 全体 ===== */
+* {
+  box-sizing: border-box; /* 幅の計算に余白と枠線を含める（レイアウトが崩れにくくなる） */
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  background: #111418;
+  color: #f2f2f2;
+  padding-bottom: 72px; /* 下のタブに中身が隠れないようにする */
+}
+
+.app-header {
+  padding: 12px 16px;
+  border-bottom: 1px solid #2a2f36;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.app-header small {
+  font-size: 12px;
+  color: #9aa4b0;
+}
+
+main {
+  padding: 16px;
+}
+
+/* ===== 画面の切り替え ===== */
+/* 普段はすべて隠し、is-active が付いた画面だけ表示する */
+.screen {
+  display: none;
+}
+
+.screen.is-active {
+  display: block;
+}
+
+.hint {
+  color: #9aa4b0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* ===== 大きいボタン ===== */
+.big-button {
+  display: block;
+  margin-top: 16px;
+  padding: 18px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: bold;
+  background: #e63946;
+  color: #fff;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+/* ===== 下のタブ ===== */
+.tab-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  background: #1b1f25;
+  border-top: 1px solid #2a2f36;
+}
+
+.tab {
+  flex: 1; /* 3つのタブを同じ幅にする */
+  padding: 16px 0;
+  font-size: 15px;
+  background: none;
+  border: none;
+  color: #9aa4b0;
+}
+
+.tab.is-active {
+  color: #fff;
+  font-weight: bold;
+  box-shadow: inset 0 3px 0 #e63946; /* 選ばれているタブの上に赤い線 */
+}

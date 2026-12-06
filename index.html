@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <!-- スマホの画面幅に合わせて表示する設定 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JDM図鑑（試作）</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>JDM図鑑 <small>試作版</small></h1>
+  </header>
+
+  <main>
+    <!-- 画面1：撮影（中身はステップ3・4で作る） -->
+    <section id="screen-camera" class="screen is-active">
+      <h2>撮影</h2>
+      <p class="hint">車全体が入るように撮ってください。ナンバーは次の手順でぼかします。</p>
+      <label class="big-button">
+        カメラを起動
+        <!-- capture="environment" はスマホの背面カメラを開く指定 -->
+        <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
+      </label>
+    </section>
+
+    <!-- 画面2：判定結果（中身はステップ7で作る） -->
+    <section id="screen-result" class="screen">
+      <h2>判定結果</h2>
+      <p class="hint">AIが出した候補がここに3つ並びます。</p>
+      <ol id="candidates" class="candidates"></ol>
+    </section>
+
+    <!-- 画面3：図鑑（中身はステップ8で作る） -->
+    <section id="screen-zukan" class="screen">
+      <h2>図鑑</h2>
+      <p id="zukan-empty" class="hint">まだ登録された車はありません。</p>
+      <ul id="zukan-list" class="zukan-list"></ul>
+    </section>
+  </main>
+
+  <!-- 画面下のタブ。data-screen に、押したときに表示する画面のidを書いておく -->
+  <nav class="tab-bar">
+    <button class="tab is-active" data-screen="screen-camera">撮影</button>
+    <button class="tab" data-screen="screen-result">判定</button>
+    <button class="tab" data-screen="screen-zukan">図鑑</button>
+  </nav>
+
+  <script src="app.js"></script>
+</body>
+</html>
