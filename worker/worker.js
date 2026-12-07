@@ -226,7 +226,10 @@ export default {
 
     // 公開された図鑑と写真は、誰でも見られる（どのページからでも読める）
     if (request.method === 'GET') {
-      const routes = { u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry, search: handleSearch, rarity: handleRarity };
+      const routes = {
+        u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry,
+        search: handleSearch, rarity: handleRarity, same: handleSameModel,
+      };
       const first = url.pathname.split('/')[1];
       if (url.pathname === '/feed' || routes[first]) {
         if (!env.DB || !env.PUBLIC) return json({ error: 'サーバーの設定が足りません' }, 500, { 'Access-Control-Allow-Origin': '*' });
@@ -264,6 +267,7 @@ export default {
       '/me': handleMe, '/me/nickname': handleNickname,
       '/my/list': handleMyList, '/my/save': handleMySave, '/my/photo': handleMyPhoto, '/my/delete': handleMyDelete,
       '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/reschedule': handleMyReschedule,
+      '/my/like': handleMyLike, '/my/liked': handleMyLiked,
       '/my/delete-account': handleDeleteAccount,
     };
     if (userRoutes[path]) {
@@ -439,6 +443,7 @@ const PUBLISH_DELAY_HOURS = [0, 1, 6, 24, 72]; // 公開するまでの時間と
 const DEFAULT_PUBLISH_DELAY_HOURS = 24;          // 選ばなかったときは24時間後（今いる場所が分かりにくくなる）
 const RARITY_MIN_USERS = 5;                      // 公開している人がこの人数より少ないうちは、レア度を「集計中」にする
 const KINDS = ['real', 'replica', 'unknown'];   // 本物（ノーマル）／レプリカ・仕様車／わからない
+const LIKE_PER_DAY = 300;                        // 1人が1日に「いいね！」を押せる回数（取り消しも数える）
 const MAX_ENTRIES_PER_USER = 300;             // 1人が保存できる最大の台数（無料枠を守るため）
 const UPLOAD_PER_DAY = 100;                    // 1人が1日に保存できる回数
 const PUBLISH_PER_DAY = 30;                    // 1人が1日に公開できる回数
@@ -487,6 +492,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS contacts (
      id TEXT PRIMARY KEY, message TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', uid TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)`,
+  // いいね！（1人が1つの投稿に1回だけ。誰が押したかは本人以外には見せず、数だけを公開する）
+  `CREATE TABLE IF NOT EXISTS likes (
+     entry_id TEXT NOT NULL, uid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (entry_id, uid))`,
+  'CREATE INDEX IF NOT EXISTS likes_uid ON likes(uid)',
 ];
 // v0.20 で足した列（前からあるデータベースには「列を足す」命令を送る。すでにあればエラーになるので無視する）
 const ADDED_COLUMNS = [
@@ -686,7 +695,9 @@ async function handleNickname(request, env, cors, me) {
 // POST /my/list … 自分の図鑑の一覧（写真は含まない）
 async function handleMyList(request, env, cors, me) {
   const { results } = await env.DB.prepare(
-    'SELECT id, data, spec, created_at, updated_at, has_photo, is_public, prefecture, public_memo, publish_at, hidden FROM entries WHERE uid = ? ORDER BY created_at DESC',
+    `SELECT id, data, spec, created_at, updated_at, has_photo, is_public, prefecture, public_memo, publish_at, hidden,
+       (SELECT COUNT(*) FROM likes l WHERE l.entry_id = entries.id) AS likes
+     FROM entries WHERE uid = ? ORDER BY created_at DESC`,
   ).bind(me.uid).all();
   const entries = results.map((r) => ({
     id: r.id,
@@ -695,7 +706,7 @@ async function handleMyList(request, env, cors, me) {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     hasPhoto: !!r.has_photo,
-    public: r.is_public ? { prefecture: r.prefecture, withMemo: !!r.public_memo, publishAt: r.publish_at, hidden: !!r.hidden } : null,
+    public: r.is_public ? { prefecture: r.prefecture, withMemo: !!r.public_memo, publishAt: r.publish_at, hidden: !!r.hidden, likes: r.likes } : null,
   }));
   return json({ entries }, 200, cors);
 }
@@ -793,6 +804,7 @@ async function handleMyDelete(request, env, cors, me) {
   if (result.meta.changes) {
     await env.PUBLIC.delete(photoKey(body.id));
     await env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(body.id).run();
+    await env.DB.prepare('DELETE FROM likes WHERE entry_id = ?').bind(body.id).run();
   }
   return json({ ok: true }, 200, cors);
 }
@@ -838,6 +850,41 @@ async function handleMyReschedule(request, env, cors, me) {
   return json({ ok: true, publishAt }, 200, cors);
 }
 
+// POST /my/like … いいね！を付ける・取り消す { id, like: true / false }。答えは { liked, likes（数） }
+// 見られる投稿だけに押せる。自分の投稿には押せない
+async function handleMyLike(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  const id = String(body.id || '');
+  if (!ID_PATTERN.test(id)) return json({ error: '投稿の番号がおかしいです' }, 400, cors);
+  const row = await env.DB.prepare(`SELECT e.uid FROM entries e JOIN users u ON u.uid = e.uid WHERE e.id = ? AND ${VISIBLE}`)
+    .bind(id, Date.now()).first();
+  if (!row) return json({ error: 'この投稿は見られなくなりました' }, 404, cors);
+  if (row.uid === me.uid) return json({ error: '自分の投稿にはいいね！できません' }, 400, cors);
+  const user = await env.DB.prepare('SELECT banned FROM users WHERE uid = ?').bind(me.uid).first();
+  if (!user) return json({ error: '先にアカウントの準備が必要です' }, 400, cors);
+  if (user.banned) return json({ error: 'このアカウントは利用が停止されています' }, 403, cors);
+  const limit = await countDaily(env, `like:${me.uid}`, LIKE_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, 429, cors);
+  if (body.like === false) {
+    await env.DB.prepare('DELETE FROM likes WHERE entry_id = ? AND uid = ?').bind(id, me.uid).run();
+  } else {
+    await env.DB.prepare('INSERT OR IGNORE INTO likes (entry_id, uid, at) VALUES (?, ?, ?)').bind(id, me.uid, Date.now()).run();
+  }
+  const likes = await env.DB.prepare('SELECT COUNT(*) AS n FROM likes WHERE entry_id = ?').bind(id).first('n');
+  return json({ liked: body.like !== false, likes }, 200, cors);
+}
+
+// POST /my/liked { ids: [...] } … このうち、自分がいいね！した投稿の番号（ハートを塗った形で出すため）
+async function handleMyLiked(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(String).filter((id) => ID_PATTERN.test(id)))].slice(0, 90);
+  if (ids.length === 0) return json({ liked: [] }, 200, cors);
+  const { results } = await env.DB.prepare(
+    `SELECT entry_id FROM likes WHERE uid = ? AND entry_id IN (${ids.map(() => '?').join(',')})`,
+  ).bind(me.uid, ...ids).all();
+  return json({ liked: results.map((r) => r.entry_id) }, 200, cors);
+}
+
 // POST /my/unpublish … 公開をやめる { id }
 async function handleMyUnpublish(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
@@ -862,6 +909,8 @@ async function deleteAllOf(env, uid) {
   for (const { id } of results) await env.PUBLIC.delete(photoKey(id));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM reports WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
+    env.DB.prepare('DELETE FROM likes WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
+    env.DB.prepare('DELETE FROM likes WHERE uid = ?').bind(uid), // その人が押したいいね！も消す
     env.DB.prepare('DELETE FROM entries WHERE uid = ?').bind(uid),
   ]);
 }
@@ -871,7 +920,8 @@ async function deleteAllOf(env, uid) {
 const VISIBLE = 'e.is_public = 1 AND e.hidden = 0 AND e.publish_at <= ? AND u.banned = 0';
 const PUBLIC_COLUMNS = `e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo,
   e.publish_at AS publishAt, u.public_id AS publicId, u.nickname, e.model_key AS modelKey,
-  json_extract(e.data, '$.kind') AS kind, json_extract(e.data, '$.base') AS base`;
+  json_extract(e.data, '$.kind') AS kind, json_extract(e.data, '$.base') AS base,
+  (SELECT COUNT(*) FROM likes l WHERE l.entry_id = e.id) AS likes`;
 const publicHeaders = { 'Access-Control-Allow-Origin': '*' };
 
 // GET /feed?before=時刻_番号 … みんなの投稿（新しい順）
@@ -947,6 +997,19 @@ async function handleRarity(url, env) {
   }
   return json({ totalUsers: total || 0, minUsers: RARITY_MIN_USERS, counts }, 200,
     { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
+}
+
+// GET /same?key=見分け用の名前 … その車種を公開している人（新しく公開した人が上。50人まで）
+async function handleSameModel(url, env) {
+  const key = String(url.searchParams.get('key') || '').trim();
+  const headers = { ...publicHeaders, 'Cache-Control': 'public, max-age=60' };
+  if (!key || key.length > 120) return json({ users: [] }, 200, headers);
+  const { results } = await env.DB.prepare(
+    `SELECT u.public_id AS publicId, u.nickname, COUNT(e.id) AS count, MAX(e.publish_at) AS lastAt, MAX(e.id) AS entryId
+     FROM entries e JOIN users u ON u.uid = e.uid
+     WHERE ${VISIBLE} AND e.model_key = ? GROUP BY u.uid ORDER BY lastAt DESC LIMIT 50`,
+  ).bind(Date.now(), key).all();
+  return json({ users: results }, 200, headers);
 }
 
 // GET /e/記録ID … 1台分
@@ -1092,6 +1155,7 @@ async function handleAdminAction(request, env, cors) {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM entries WHERE id = ?').bind(entryId),
       env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(entryId),
+      env.DB.prepare('DELETE FROM likes WHERE entry_id = ?').bind(entryId),
     ]);
     return json({ ok: true }, 200, cors);
   }

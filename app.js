@@ -932,6 +932,7 @@ function openDetail(entry, fromGroup) {
   const detailTag = replicaTag(entry.kind);
   if (detailTag) detailTitle.appendChild(detailTag);
   showRarityLine(document.getElementById('detail-rarity'), groupKey(entry));
+  renderSameModel(document.getElementById('detail-same'), groupKey(entry), 'screen-detail', cloud.me?.publicId);
   document.getElementById('detail-sub').textContent =
     [entry.model_code, entry.period !== '不明' ? entry.period : '', entry.years]
       .filter(Boolean).join('／');
@@ -1980,6 +1981,8 @@ async function buildNotices() {
       notices.push({ time: firstSeen(`hidden:${entry.serverId}`), text: `「${name}」は通報を受けたため、確認が終わるまで「みんな」に表示されません。`, entry });
     } else if (p && p.publishAt <= now) {
       notices.push({ time: p.publishAt, text: `「${name}」が「みんな」に表示されました。`, entry });
+      // いいね！の数が変わるたびに、新しいお知らせとして出す（同期したときに分かる）
+      if (p.likes > 0) notices.push({ time: firstSeen(`likes:${entry.serverId}:${p.likes}`), text: `「${name}」にいいね！が${p.likes}件ついています。`, entry });
     } else if (p) {
       const when = new Date(p.publishAt);
       notices.push({ time: firstSeen(`wait:${entry.serverId}`), text: `「${name}」は ${when.getMonth() + 1}月${when.getDate()}日 ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')} に「みんな」に表示されます。`, entry, quiet: true });
@@ -2397,6 +2400,7 @@ function renderPublish(entry) {
     publishArea.appendChild(makeElement('p', 'hint', p.hidden
       ? '通報があったため、運営者が確認するまで表示されません。'
       : (shown ? 'みんなの投稿と公開図鑑に表示されています。' : `${whenText(when)} から表示されます。`)));
+    if (shown && !p.hidden) publishArea.appendChild(makeElement('p', 'like-total', `♥ いいね！ ${p.likes || 0}件`));
     // まだ表示されていなければ、表示する時間を変えられる（今から○時間後にする）
     if (!shown && !p.hidden) {
       const row = makeElement('div', 'reschedule-row');
@@ -2691,6 +2695,108 @@ function userLinkTo(publicId, nickname, fromScreen, className = '') {
 }
 
 
+// ===== いいね！ =====
+// ログインした人だけが押せる（1つの投稿に1回）。誰が押したかは出さず、数だけを出す。自分の投稿には押せない
+const likedIds = new Set(); // 自分がいいね！した投稿の番号（この端末で覚えておく）
+
+function likeButton(record) {
+  const own = cloud.me && record.publicId === cloud.me.publicId;
+  const button = makeElement('button', 'like-button');
+  button.type = 'button';
+  button.dataset.like = record.id;
+  button.dataset.count = String(record.likes || 0);
+  if (own) {
+    button.disabled = true;
+    button.title = '自分の投稿です';
+  }
+  paintLike(button);
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleLike(record.id);
+  });
+  return button;
+}
+
+// ハートの形と数を、今の状態に合わせて描き直す
+function paintLike(button) {
+  const liked = likedIds.has(button.dataset.like);
+  const count = Number(button.dataset.count) || 0;
+  button.textContent = `${liked ? '♥' : '♡'} ${count}`;
+  button.classList.toggle('is-liked', liked);
+  button.setAttribute('aria-pressed', String(liked));
+  button.setAttribute('aria-label', button.disabled ? `いいね！${count}件（自分の投稿）` : `いいね！ ${count}件`);
+}
+function paintAllLikes(id, count) {
+  document.querySelectorAll(`[data-like="${id}"]`).forEach((button) => {
+    if (count !== undefined) button.dataset.count = String(count);
+    paintLike(button);
+  });
+}
+
+async function toggleLike(id) {
+  if (!cloudReady()) {
+    showToast('いいね！するには、ログインしてください（プロフィールから）');
+    return;
+  }
+  const like = !likedIds.has(id);
+  const button = document.querySelector(`[data-like="${id}"]`);
+  const before = Number(button?.dataset.count) || 0;
+  // 先に見た目を変える（通信を待たない）。だめだったら元に戻す
+  if (like) likedIds.add(id); else likedIds.delete(id);
+  paintAllLikes(id, Math.max(0, before + (like ? 1 : -1)));
+  try {
+    const data = await callMy('my/like', { id, like });
+    paintAllLikes(id, data.likes);
+  } catch (error) {
+    if (like) likedIds.delete(id); else likedIds.add(id);
+    paintAllLikes(id, before);
+    showError(`いいね！できませんでした：${error.message}`);
+  }
+}
+
+// 表示した投稿のうち、自分がいいね！したものを調べる
+async function loadLiked(ids) {
+  try {
+    const data = await callMy('my/liked', { ids });
+    data.liked.forEach((id) => likedIds.add(id));
+    ids.forEach((id) => paintAllLikes(id));
+  } catch { /* 調べられなくても、数は出ているので続ける */ }
+}
+
+
+// ===== 同じ車種を公開している人 =====
+// excludePublicId：自分の図鑑から開いたときは、自分を一覧に出さない
+async function renderSameModel(container, key, fromScreen, excludePublicId) {
+  container.innerHTML = '';
+  container.dataset.for = key;
+  let users;
+  try {
+    const url = new URL('same', WORKER_URL);
+    url.searchParams.set('key', key);
+    const response = await fetch(url);
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) return; // 古いサーバーや通信できないときは、何も出さない
+    users = data.users.filter((user) => user.publicId !== excludePublicId);
+  } catch { return; }
+  if (container.dataset.for !== key) return; // 待っている間に別の車を開いた
+  container.appendChild(makeElement('h3', 'section-title', `同じ車種を公開している人（${users.length}人）`));
+  if (users.length === 0) {
+    container.appendChild(makeElement('p', 'hint', fromScreen === 'screen-detail'
+      ? 'まだほかに公開している人はいません。'
+      : 'まだいません。'));
+    return;
+  }
+  const list = makeElement('ul', 'user-list');
+  users.forEach((user) => {
+    const li = makeElement('li', 'user-row');
+    li.appendChild(userLinkTo(user.publicId, user.nickname, fromScreen, 'user-name'));
+    li.appendChild(makeElement('span', 'user-count', `${user.count}台・${timeAgo(user.lastAt)}`));
+    list.appendChild(li);
+  });
+  container.appendChild(list);
+}
+
+
 // ===== 検索（アカウントと、公開された車）=====
 const searchForm = document.getElementById('search-form');
 const searchInput = document.getElementById('search-input');
@@ -2817,6 +2923,7 @@ function renderPost(record) {
   postContent.appendChild(makeElement('h2', 'detail-title', fullName(record.maker, record.name)));
   const postTag = replicaTag(record.kind);
   if (postTag) postContent.lastChild.appendChild(postTag);
+  postContent.appendChild(likeButton(record));
   const rarityLine = makeElement('p', 'rarity-line');
   postContent.appendChild(rarityLine);
   showRarityLine(rarityLine, recordKey(record));
@@ -2843,6 +2950,10 @@ function renderPost(record) {
   });
   table.appendChild(tbody);
   postContent.appendChild(table);
+  const same = makeElement('div');
+  postContent.appendChild(same);
+  renderSameModel(same, recordKey(record), 'screen-post', null);
+  if (cloudReady()) loadLiked([record.id]);
 }
 
 document.getElementById('post-back').addEventListener('click', () => showScreen(postReturnScreen));
@@ -2914,6 +3025,7 @@ async function loadFeed(reset) {
     if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
     data.items.forEach((item) => feedList.appendChild(makeFeedCard(item)));
     fillRarity(feedList);
+    if (cloudReady()) loadLiked(data.items.map((item) => item.id)); // 自分が押したものはハートを塗る
     feed.next = data.next;
     feed.done = !data.next;
     if (feedList.children.length === 0) feedStatus.textContent = 'まだ投稿がありません。図鑑から車を公開してみましょう（選んだ時間のあとに、ここに出ます）。';
@@ -2943,6 +3055,7 @@ function makeFeedCard(item) {
   if (tag) name.appendChild(tag);
   card.appendChild(name);
   card.appendChild(rarityPlaceholder(recordKey(item)));
+  card.appendChild(likeButton(item));
   const sub = [item.model_code, item.period !== '不明' ? item.period : ''].filter(Boolean).join('・');
   if (sub) card.appendChild(makeElement('div', 'feed-sub', sub));
   const open = () => openPost(item.id, item, 'screen-feed');

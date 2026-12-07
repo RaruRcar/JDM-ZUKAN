@@ -1529,3 +1529,29 @@ body.menu-open { overflow: hidden; }
 .tutorial-buttons { display: flex; gap: 8px; }
 .tutorial-buttons .small-button { flex: 1; min-height: 46px; }
 .tutorial-buttons .small-button[hidden] { display: none; }
+
+/* ===== v0.21：いいね！・同じ車種を公開している人 ===== */
+.like-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 64px;
+  min-height: 44px; /* 指で押しやすい大きさ */
+  margin: 2px 0 4px;
+  padding: 0 12px;
+  border: 1px solid #3a414b;
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.like-button.is-liked {
+  border-color: var(--red); /* 押したハートは赤（いいね！の色として広く使われているため） */
+  color: #ff8a92;
+}
+.like-button:disabled { opacity: 0.7; } /* 自分の投稿は数だけ */
+.feed-card > .like-button { margin: 0 12px 10px; }
+.like-total { margin: 4px 0 8px; color: var(--sub); font-variant-numeric: tabular-nums; }
+#detail-same:empty { display: none; }
