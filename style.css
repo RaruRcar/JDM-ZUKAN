@@ -1464,6 +1464,21 @@ body.menu-open { overflow: hidden; }
   font-size: 15px;
 }
 .achv-name { margin: 0; font-weight: bold; font-size: 14px; }
+.achv-mark { letter-spacing: -0.05em; white-space: nowrap; } /* 「♥♥♥」「WRC」なども丸の中に1行で収める */
+.achv-mark.is-long { font-size: 11px; }
+/* 実績のカテゴリの見出し（横いっぱいに1行） */
+.achv-cat {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 12px 0 2px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.achv-cat:first-child { margin-top: 0; }
+.achv-cat-name { font-weight: bold; font-size: 15px; }
+.achv-cat-count { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
 .achv-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.4; }
 .achv.is-earned { color: var(--text); }
 .achv.is-earned .achv-mark {

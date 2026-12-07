@@ -3274,33 +3274,36 @@ if ('IntersectionObserver' in window) {
 // この端末の図鑑から数える（サーバーは使わない）。一度達成したら、記録を消しても達成のまま
 const BADGE_KEY = 'jdmzukan.badges';
 const BADGES = [
-  { id: 'first', mark: '初', name: 'はじめの1台', desc: '1台を登録する', need: 1, have: (s) => s.total },
-  { id: 'ten', mark: '10', name: '10台', desc: '10台を登録する', need: 10, have: (s) => s.total },
-  { id: 'fifty', mark: '50', name: '50台', desc: '50台を登録する', need: 50, have: (s) => s.total },
-  { id: 'hundred', mark: '100', name: '100台', desc: '100台を登録する', need: 100, have: (s) => s.total },
-  { id: 'day10', mark: '日', name: '1日に10台', desc: '同じ日に10台を登録する', need: 10, have: (s) => s.bestDay },
-  { id: 'makers', mark: '社', name: '5つのメーカー', desc: '5つのメーカーの車を登録する', need: 5, have: (s) => s.makers },
-  { id: 'rotary', mark: '回', name: 'ロータリー3台', desc: 'ロータリーエンジンの車を3台登録する', need: 3, have: (s) => s.rotary },
-  { id: 'gtr', mark: 'GT', name: 'GT-R 3台', desc: 'GT-R（レプリカ以外）を3台登録する', need: 3, have: (s) => s.gtr },
-  { id: 'nineties', mark: '90', name: '90年代ヒーロー', desc: '1990年代の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.nineties },
-  { id: 'again', mark: '再', name: 'また会えた', desc: '同じ車種を5回登録する', need: 5, have: (s) => s.maxSame },
-  { id: 'replica', mark: '仕', name: 'そっくりさん', desc: 'レプリカ・仕様車を1台登録する', need: 1, have: (s) => s.replica },
-  { id: 'night', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
-  { id: 'pages', mark: '頁', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
-  { id: 'publish', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
+  { id: 'first', cat: 'count', mark: '初', name: 'はじめの1台', desc: '1台を登録する', need: 1, have: (s) => s.total },
+  { id: 'ten', cat: 'count', mark: '10', name: '10台', desc: '10台を登録する', need: 10, have: (s) => s.total },
+  { id: 'fifty', cat: 'count', mark: '50', name: '50台', desc: '50台を登録する', need: 50, have: (s) => s.total },
+  { id: 'hundred', cat: 'count', mark: '100', name: '100台', desc: '100台を登録する', need: 100, have: (s) => s.total },
+  { id: 'day10', cat: 'count', mark: '日', name: '1日に10台', desc: '同じ日に10台を登録する', need: 10, have: (s) => s.bestDay },
+  { id: 'makers', cat: 'maker', mark: '社', name: '5つのメーカー', desc: '5つのメーカーの車を登録する', need: 5, have: (s) => s.makers },
+  { id: 'rotary', cat: 'classic', mark: '回', name: 'ロータリー3台', desc: 'ロータリーエンジンの車を3台登録する', need: 3, have: (s) => s.rotary },
+  { id: 'gtr', cat: 'classic', mark: 'GT', name: 'GT-R 3台', desc: 'GT-R（レプリカ以外）を3台登録する', need: 3, have: (s) => s.gtr },
+  { id: 'nineties', cat: 'classic', mark: '90', name: '90年代ヒーロー', desc: '1990年代の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.nineties },
+  { id: 'again', cat: 'count', mark: '再', name: 'また会えた', desc: '同じ車種を5回登録する', need: 5, have: (s) => s.maxSame },
+  { id: 'replica', cat: 'replica', mark: '仕', name: 'そっくりさん', desc: 'レプリカ・仕様車を1台登録する', need: 1, have: (s) => s.replica },
+  { id: 'night', cat: 'misc', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
+  { id: 'pages', cat: 'misc', mark: '頁', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
+  { id: 'publish', cat: 'social', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
   // v0.24 で追加。車名と型式の欄から判断するので、欄が空だと数えられないことがある。レプリカは数えない（レプリカハンター以外）
-  { id: 'heiseiabc', mark: 'ABC', name: '平成ABC', desc: 'マツダ AZ-1・ホンダ ビート・スズキ カプチーノの3台をそろえる', need: 3, have: (s) => s.heiseiABC },
-  { id: 'gen2gtr', mark: 'R', name: '第2世代GT-R', desc: 'GT-R の R32・R33・R34 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.gen2GTR },
-  { id: 'rotarybros', mark: '兄', name: 'ロータリー兄弟', desc: 'RX-7 の FC と FD を両方登録する（車名か型式の欄で判断）', need: 2, have: (s) => s.rotaryBros },
-  { id: 'wrcrivals', mark: 'WRC', name: 'WRCの宿敵', desc: 'ランサーエボリューションとインプレッサWRX を両方登録する', need: 2, have: (s) => s.wrcRivals },
-  { id: 'supragens', mark: 'A', name: 'スープラ新旧', desc: 'スープラの A80 と A90 を両方登録する（型式の欄か「GRスープラ」で判断）', need: 2, have: (s) => s.supraGens },
-  { id: 'era280', mark: '280', name: '280馬力の時代', desc: '1989〜2004年の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.era280 },
-  { id: 'big8', mark: '8', name: '大手8社制覇', desc: 'トヨタ・日産・ホンダ・マツダ・三菱・スバル・スズキ・ダイハツの車を全部登録する（レクサスはトヨタとして数える）', need: 8, have: (s) => s.big8 },
-  { id: 'mitsuoka', mark: '光', name: '光岡を見た', desc: '光岡の車を1台登録する', need: 1, have: (s) => s.mitsuoka },
-  { id: 'replicahunter', mark: '狩', name: 'レプリカハンター', desc: 'レプリカ・仕様車を5台登録する', need: 5, have: (s) => s.replica },
-  { id: 'popular', mark: '♥', name: '人気者', desc: '公開した車に、いいね！が合計10件つく', need: 10, have: (s) => s.likes },
-  { id: 'local', mark: '県', name: 'ご当地', desc: '5つの都道府県で見た車を公開する（都道府県を選んで公開したものだけ）', need: 5, have: (s) => s.prefectures },
-  { id: 'earlybird', mark: '朝', name: '早起き', desc: '朝5時台に1台登録する', need: 1, have: (s) => s.early },
+  { id: 'heiseiabc', cat: 'classic', mark: 'ABC', name: '平成ABC', desc: 'マツダ AZ-1・ホンダ ビート・スズキ カプチーノの3台をそろえる', need: 3, have: (s) => s.heiseiABC },
+  { id: 'gen2gtr', cat: 'classic', mark: 'R', name: '第2世代GT-R', desc: 'GT-R の R32・R33・R34 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.gen2GTR },
+  { id: 'rotarybros', cat: 'classic', mark: '兄', name: 'ロータリー兄弟', desc: 'RX-7 の FC と FD を両方登録する（車名か型式の欄で判断）', need: 2, have: (s) => s.rotaryBros },
+  { id: 'wrcrivals', cat: 'classic', mark: 'WRC', name: 'WRCの宿敵', desc: 'ランサーエボリューションとインプレッサWRX を両方登録する', need: 2, have: (s) => s.wrcRivals },
+  { id: 'supragens', cat: 'classic', mark: 'A', name: 'スープラ新旧', desc: 'スープラの A80 と A90 を両方登録する（型式の欄か「GRスープラ」で判断）', need: 2, have: (s) => s.supraGens },
+  { id: 'era280', cat: 'classic', mark: '280', name: '280馬力の時代', desc: '1989〜2004年の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.era280 },
+  { id: 'big8', cat: 'maker', mark: '8', name: '大手8社制覇', desc: 'トヨタ・日産・ホンダ・マツダ・三菱・スバル・スズキ・ダイハツの車を全部登録する（レクサスはトヨタとして数える）', need: 8, have: (s) => s.big8 },
+  { id: 'mitsuoka', cat: 'maker', mark: '光', name: '光岡を見た', desc: '光岡の車を1台登録する', need: 1, have: (s) => s.mitsuoka },
+  { id: 'replicahunter', cat: 'replica', mark: '狩', name: 'レプリカハンター', desc: 'レプリカ・仕様車を5台登録する', need: 5, have: (s) => s.replica },
+  // いいね！は3段階（♥の数で段階が分かるようにする）
+  { id: 'popular', cat: 'social', mark: '♥', name: '人気者', desc: '公開した車に、いいね！が合計10件つく', need: 10, have: (s) => s.likes },
+  { id: 'popular50', cat: 'social', mark: '♥♥', name: '大人気', desc: '公開した車に、いいね！が合計50件つく', need: 50, have: (s) => s.likes },
+  { id: 'popular100', cat: 'social', mark: '♥♥♥', name: 'スーパースター', desc: '公開した車に、いいね！が合計100件つく', need: 100, have: (s) => s.likes },
+  { id: 'local', cat: 'social', mark: '県', name: 'ご当地', desc: '5つの都道府県で見た車を公開する（都道府県を選んで公開したものだけ）', need: 5, have: (s) => s.prefectures },
+  { id: 'earlybird', cat: 'misc', mark: '朝', name: '早起き', desc: '朝5時台に1台登録する', need: 1, have: (s) => s.early },
 ];
 
 // 車名と型式をまとめて、書き方の違いをそろえた文字にする（例：「スカイラインGT-R」「BNR32」→「スカイラインgtr bnr32」）
@@ -3316,6 +3319,16 @@ function collectKinds(entries, rules) {
   });
   return found.size;
 }
+
+// 実績のカテゴリ（プロフィールでは、この順に見出しを付けて並べる）
+const BADGE_CATEGORIES = [
+  ['count', '登録の数'],
+  ['classic', '名車コレクション'],
+  ['maker', 'メーカー'],
+  ['replica', 'レプリカ'],
+  ['social', 'みんなと'],
+  ['misc', 'いろいろ'],
+];
 
 // ロータリー車：マツダ系の「RX-7」「RX-8」「コスモ」「サバンナ」など、または図鑑ページのエンジン欄に「ロータリー」
 // （レクサスの「RX」を数えないように、名前で見るのはマツダ系だけ）
@@ -3408,20 +3421,32 @@ function renderBadges(stats, earned) {
   const list = document.getElementById('badge-list');
   list.innerHTML = '';
   let count = 0;
-  BADGES.forEach((badge) => {
-    const done = Boolean(earned[badge.id]);
-    if (done) count += 1;
-    const li = makeElement('li', `achv${done ? ' is-earned' : ''}`);
-    li.appendChild(makeElement('span', 'achv-mark', badge.mark)).setAttribute('aria-hidden', 'true');
-    const text = makeElement('div', 'achv-text');
-    text.appendChild(makeElement('p', 'achv-name', badge.name));
-    text.appendChild(makeElement('p', 'achv-desc', done
-      ? `${badge.desc}（達成）`
-      : `${badge.desc}（あと${badge.need - Math.min(badge.have(stats), badge.need)}）`));
-    li.appendChild(text);
-    list.appendChild(li);
+  BADGE_CATEGORIES.forEach(([cat, title]) => {
+    const badges = BADGES.filter((badge) => badge.cat === cat);
+    const done = badges.filter((badge) => earned[badge.id]).length;
+    count += done;
+    // カテゴリの見出し（「名車コレクション　4／9」）
+    const head = makeElement('li', 'achv-cat');
+    head.appendChild(makeElement('span', 'achv-cat-name', title));
+    head.appendChild(makeElement('span', 'achv-cat-count', `${done}／${badges.length}`));
+    list.appendChild(head);
+    badges.forEach((badge) => list.appendChild(makeBadge(badge, stats, Boolean(earned[badge.id]))));
   });
   document.getElementById('badge-count').textContent = `${count}／${BADGES.length}`;
+}
+
+function makeBadge(badge, stats, done) {
+  const li = makeElement('li', `achv${done ? ' is-earned' : ''}`);
+  const mark = li.appendChild(makeElement('span', 'achv-mark', badge.mark));
+  mark.setAttribute('aria-hidden', 'true');
+  if ([...badge.mark].length >= 3) mark.classList.add('is-long'); // 「♥♥♥」「WRC」などは字を小さくして丸に収める
+  const text = makeElement('div', 'achv-text');
+  text.appendChild(makeElement('p', 'achv-name', badge.name));
+  text.appendChild(makeElement('p', 'achv-desc', done
+    ? `${badge.desc}（達成）`
+    : `${badge.desc}（あと${badge.need - Math.min(badge.have(stats), badge.need)}）`));
+  li.appendChild(text);
+  return li;
 }
 
 
