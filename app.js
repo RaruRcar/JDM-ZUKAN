@@ -309,6 +309,7 @@ const pickStatus = document.getElementById('pick-status');
 const resultUsage = document.getElementById('result-usage');
 
 let selectedCandidate = null; // 「これにする」で選ばれた候補。ステップ8で図鑑に保存する
+let replicaCheck = null;       // AIが返した「レプリカ・仕様車の可能性」（登録フォームの初期値に使う）
 
 // 「AIで判定する」を押したとき
 sendButton.addEventListener('click', async () => {
@@ -373,6 +374,21 @@ function showResult(data) {
   candidates.forEach((candidate, index) => {
     candidatesList.appendChild(makeCandidateCard(candidate, index));
   });
+
+  // レプリカ・仕様車が多い車なら、見分けるポイントを出す（写真だけでは決められないので断定しない）
+  const check = result.replica_check;
+  replicaCheck = check && check.possible ? check : null;
+  const box = document.getElementById('result-replica');
+  box.innerHTML = '';
+  box.hidden = !replicaCheck || candidates.length === 0;
+  if (replicaCheck) {
+    box.appendChild(makeElement('p', 'replica-title', 'レプリカ・○○仕様の可能性があります'));
+    const like = replicaCheck.looks_like && replicaCheck.looks_like !== '不明' ? replicaCheck.looks_like : 'この車';
+    const base = replicaCheck.base_guess && replicaCheck.base_guess !== '不明' ? `（元の車の例：${replicaCheck.base_guess}）` : '';
+    box.appendChild(makeElement('p', '', `${like}は、見た目だけ似せた車もよくあります${base}。`));
+    if (replicaCheck.clues) box.appendChild(makeElement('p', '', `見分けるポイント：${replicaCheck.clues}`));
+    box.appendChild(makeElement('p', 'hint small', '写真だけでは本物か決められません。登録の画面で「本物／レプリカ／わからない」を選べます。'));
+  }
   noneMatchButton.hidden = candidates.length === 0;
 
   // 使ったトークン数と料金の目安
@@ -437,13 +453,35 @@ function makeUsageText(model, usage) {
 
 // ===== 短いお知らせ（トースト）=====
 // 画面の下に2.5秒だけ出して自動で消える。操作の結果を、説明文を増やさずに伝えるため。
+// いくつか続けて来たときは、順番に1つずつ出す（重ねると前のお知らせが読めないため。待ちは3つまで）。
+// 次が待っているときは、今のお知らせを1秒で切り上げる（操作の結果が遅れて出ないように）
+const TOAST_MS = 2500;
+const TOAST_MIN_MS = 1000;
+const toastQueue = [];
 let toastTimer = null;
+let toastShownAt = 0;
 function showToast(text) {
+  if (toastQueue.length >= 3) toastQueue.shift();
+  toastQueue.push(text);
+  if (!toastTimer) { nextToast(); return; }
+  if (toastShownAt) { // いま表示中：最低1秒は見せてから次へ
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, Math.max(0, TOAST_MIN_MS - (Date.now() - toastShownAt)));
+  }
+}
+function nextToast() {
+  const text = toastQueue.shift();
+  if (text === undefined) { toastTimer = null; toastShownAt = 0; return; }
   const toast = document.getElementById('toast');
   toast.textContent = text;
   toast.classList.add('is-show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('is-show'), 2500);
+  toastShownAt = Date.now();
+  toastTimer = setTimeout(hideToast, toastQueue.length > 0 ? TOAST_MIN_MS : TOAST_MS);
+}
+function hideToast() {
+  document.getElementById('toast').classList.remove('is-show');
+  toastShownAt = 0;
+  toastTimer = setTimeout(nextToast, 250); // 消える動きのあとで次を出す
 }
 
 // HTMLの部品を作る小さな関数（タグ名、クラス名、中の文字）
@@ -579,12 +617,28 @@ function openRegisterForm(source, candidate) {
     field('period').value = candidate.period || '不明';
     field('years').value = candidate.years === '不明' ? '' : (candidate.years || '');
   }
+  // 本物かレプリカか：AIが「レプリカの可能性あり」と言ったら「わからない」にしておく（決めつけない）
+  const check = source === 'ai' ? replicaCheck : null;
+  setKind(check ? 'unknown' : 'real');
+  field('base').value = check && check.base_guess && check.base_guess !== '不明' ? check.base_guess : '';
+  document.getElementById('kind-hint').textContent = check
+    ? `AIのメモ：レプリカ・仕様車の可能性があります。${check.clues ? `見分けるポイント：${check.clues}` : ''}`
+    : '';
   registerMethod.textContent = source === 'ai'
     ? 'AIの候補を入れてあります。違うところは直してから登録してください。'
     : '車種を入力してください。メーカーと車名だけでも登録できます。';
   setPhoto(registerPhoto, currentPhoto);
   showScreen('screen-register');
 }
+
+// 「本物かレプリカか」のどれかを選んだ状態にする（レプリカのときだけ「元の車」の欄を出す）
+function setKind(kind) {
+  registerForm.querySelectorAll('input[name=kind]').forEach((radio) => { radio.checked = radio.value === kind; });
+  document.getElementById('base-label').hidden = kind !== 'replica';
+}
+registerForm.querySelectorAll('input[name=kind]').forEach((radio) => {
+  radio.addEventListener('change', () => setKind(radio.value));
+});
 
 // 「やめる」：撮影の画面（段階3：自分で入力／AIで判定を選ぶところ）に戻る
 document.getElementById('register-cancel').addEventListener('click', () => {
@@ -609,6 +663,8 @@ registerForm.addEventListener('submit', async (event) => {
     years: field('years').value.trim(),
     place: field('place').value.trim(),
     memo: field('memo').value.trim(),
+    kind: registerForm.querySelector('input[name=kind]:checked')?.value || 'real', // 本物／レプリカ／わからない
+    base: '',
     // AIの候補から来た場合は、AIの判定内容も一緒に残す（あとで精度を調べるため）
     ai: registerCandidate ? {
       maker: registerCandidate.maker,
@@ -617,6 +673,7 @@ registerForm.addEventListener('submit', async (event) => {
       confidence: registerCandidate.confidence,
     } : null,
   };
+  if (entry.kind === 'replica') entry.base = field('base').value.trim();
   try {
     await dbAdd(entry);
     await renderZukan();
@@ -646,7 +703,14 @@ async function renderZukan() {
 
   updateShareBox(); // 公開図鑑のリンクを表示する（公開したことがある人だけ）
 
-  // メーカーごとに分ける。台数の多いメーカーを上に（同じ台数なら、最近登録したメーカーを上に）
+  renderMakerSections(zukanList, groups, makeZukanCard, 'zukan-maker');
+  fillRarity(zukanList); // レア度は通信して数えるので、あとから入れる
+  checkBadges(entries);  // 新しく達成した実績があれば知らせる
+}
+
+// メーカーごとの見出しと、その下に車種のカードを並べる（自分の図鑑と、他の人の公開図鑑で使う）
+// 台数の多いメーカーを上に（同じ台数なら、最近登録したメーカーを上に）
+function renderMakerSections(container, groups, makeCard, idPrefix) {
   const makers = groupByMaker(groups);
 
   // メーカーが3つ以上あるときは、上にメーカーの一覧（押すとそのメーカーまで飛ぶ）を出す
@@ -655,29 +719,29 @@ async function renderZukan() {
     index.setAttribute('aria-label', 'メーカーへ移動');
     makers.forEach((maker, i) => {
       const chip = makeElement('a', 'maker-chip');
-      chip.href = `#maker-${i}`;
+      chip.href = `#${idPrefix}-${i}`;
       chip.appendChild(makeElement('span', '', maker.name));
       chip.appendChild(makeElement('span', 'maker-chip-count', String(maker.count)));
       chip.addEventListener('click', (event) => {
         event.preventDefault(); // アドレスに #… を付けない
-        document.getElementById(`maker-${i}`).scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById(`${idPrefix}-${i}`).scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
       index.appendChild(chip);
     });
-    zukanList.appendChild(index);
+    container.appendChild(index);
   }
 
   makers.forEach((maker, i) => {
     const section = makeElement('section', 'maker-section');
-    section.id = `maker-${i}`;
+    section.id = `${idPrefix}-${i}`;
     const head = makeElement('h3', 'maker-head');
     head.appendChild(makeElement('span', 'maker-name', maker.name));
     head.appendChild(makeElement('span', 'maker-count', `${maker.groups.length}車種・${maker.count}台`));
     section.appendChild(head);
     const list = makeElement('ul', 'zukan-list');
-    maker.groups.forEach((group) => list.appendChild(makeZukanCard(group)));
+    maker.groups.forEach((group) => list.appendChild(makeCard(group)));
     section.appendChild(list);
-    zukanList.appendChild(section);
+    container.appendChild(section);
   });
 }
 
@@ -705,7 +769,11 @@ function makeZukanCard({ key, items }) {
 
   // メーカー名は上の見出しに出ているので、カードには車名と日付だけ
   const text = makeElement('div', 'card-text');
-  text.appendChild(makeElement('div', 'card-name', stripMaker(latest.maker, latest.name)));
+  const nameLine = makeElement('div', 'card-name', stripMaker(latest.maker, latest.name));
+  const tag = replicaTag(latest.kind);
+  if (tag) nameLine.appendChild(tag);
+  text.appendChild(nameLine);
+  text.appendChild(rarityPlaceholder(key));
   text.appendChild(makeElement('div', '', items.length > 1
     ? `${items.length}回見た・最後 ${formatDate(latest.createdAt)}`
     : formatDate(latest.createdAt)));
@@ -761,8 +829,21 @@ function displayMaker(maker) {
   return hit ? hit[0] : maker;
 }
 
+// 車種の見分け用の名前。サーバー（worker.js の modelKeyOf）と同じ作り方にする（レア度の数え方がそろうように）
 function groupKey(entry) {
-  return `${normalizeMaker(entry.maker)}|${normalizeText(stripMaker(entry.maker, entry.name))}`;
+  const key = `${normalizeMaker(entry.maker)}|${normalizeText(stripMaker(entry.maker, entry.name))}`;
+  return entry.kind === 'replica' ? `${key}|replica` : key;
+}
+
+// 本物かレプリカかの表示
+const KIND_LABELS = { real: '本物（ノーマル・純正）', replica: 'レプリカ・仕様車', unknown: 'わからない' };
+function kindText(entry) {
+  if (entry.kind === 'replica') return entry.base ? `レプリカ・仕様車（元の車：${entry.base}）` : 'レプリカ・仕様車';
+  return KIND_LABELS[entry.kind] || KIND_LABELS.real;
+}
+// カードや見出しに付ける小さな印（レプリカのときだけ）
+function replicaTag(kind) {
+  return kind === 'replica' ? makeElement('span', 'replica-tag', 'レプリカ') : null;
 }
 
 // 新しい順の記録を、車種ごとの束にする（束の並びも、いちばん新しい記録の順）
@@ -788,7 +869,11 @@ async function openGroup(key) {
   groupUrls = [];
 
   const latest = items[0];
-  document.getElementById('group-title').textContent = `${displayMaker(latest.maker)} ${stripMaker(latest.maker, latest.name)}`;
+  const groupTitle = document.getElementById('group-title');
+  groupTitle.textContent = `${displayMaker(latest.maker)} ${stripMaker(latest.maker, latest.name)}`;
+  const groupTag = replicaTag(latest.kind);
+  if (groupTag) groupTitle.appendChild(groupTag);
+  showRarityLine(document.getElementById('group-rarity'), key);
   const first = items[items.length - 1];
   document.getElementById('group-sub').textContent =
     `${items.length}回見た／はじめて：${formatDate(first.createdAt)}／最後：${formatDate(latest.createdAt)}`;
@@ -842,7 +927,11 @@ function openDetail(entry, fromGroup) {
   detailEntryId = entry.id;
   detailEntry = entry;
   setPhoto(document.getElementById('detail-photo'), entry.photo);
-  document.getElementById('detail-title').textContent = fullName(entry.maker, entry.name);
+  const detailTitle = document.getElementById('detail-title');
+  detailTitle.textContent = fullName(entry.maker, entry.name);
+  const detailTag = replicaTag(entry.kind);
+  if (detailTag) detailTitle.appendChild(detailTag);
+  showRarityLine(document.getElementById('detail-rarity'), groupKey(entry));
   document.getElementById('detail-sub').textContent =
     [entry.model_code, entry.period !== '不明' ? entry.period : '', entry.years]
       .filter(Boolean).join('／');
@@ -853,6 +942,7 @@ function openDetail(entry, fromGroup) {
     ['型式', entry.model_code || '—'],
     ['前期・中期・後期', entry.period],
     ['年代', entry.years || '—'],
+    ['本物かレプリカか', kindText(entry)],
     ['どこで見たか', entry.place || '—'],
     ['登録日', formatDate(entry.createdAt)],
     ['登録のしかた', entry.method === 'ai' ? 'AIの候補から' : '自分で入力'],
@@ -868,10 +958,56 @@ function openDetail(entry, fromGroup) {
   rows.forEach(([label, value]) => {
     const tr = document.createElement('tr');
     tr.appendChild(makeElement('th', '', label));
-    tr.appendChild(makeElement('td', '', value));
+    const td = makeElement('td', '', value);
+    // 「本物かレプリカか」はあとから直せる（見分けるポイントを調べてから決めたいことが多いため）
+    if (label === '本物かレプリカか') {
+      const fix = makeElement('button', 'link-like', '直す');
+      fix.type = 'button';
+      fix.addEventListener('click', () => showKindEditor(entry, td));
+      td.appendChild(document.createTextNode(' '));
+      td.appendChild(fix);
+    }
+    tr.appendChild(td);
     tbody.appendChild(tr);
   });
   showScreen('screen-detail');
+}
+
+// 「本物かレプリカか」を直す小さなフォーム
+function showKindEditor(entry, cell) {
+  cell.innerHTML = '';
+  const form = makeElement('form', 'kind-editor');
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', '本物かレプリカか');
+  Object.entries(KIND_LABELS).forEach(([value, label]) => select.appendChild(new Option(label, value)));
+  select.value = entry.kind || 'real';
+  const base = document.createElement('input');
+  base.placeholder = '元の車（例：スカイラインGT-T）';
+  base.setAttribute('aria-label', '元の車（ベース車）');
+  base.value = entry.base || '';
+  base.hidden = select.value !== 'replica';
+  select.addEventListener('change', () => { base.hidden = select.value !== 'replica'; });
+  const row = makeElement('div', 'button-row');
+  const cancel = makeElement('button', 'small-button', 'やめる');
+  cancel.type = 'button';
+  cancel.addEventListener('click', () => openDetail(entry, detailFromGroup));
+  const save = makeElement('button', 'small-button is-primary', '保存');
+  save.type = 'submit';
+  row.append(cancel, save);
+  form.append(select, base, row);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    entry.kind = select.value;
+    entry.base = select.value === 'replica' ? base.value.trim() : '';
+    entry.dirty = true; // サーバーにも送る
+    await dbPut(entry);
+    cloudSyncSoon();
+    await renderZukan();
+    detailFromGroup = null; // 車種の束が変わることがあるので、戻り先は図鑑の一覧にする
+    openDetail(entry, null);
+    showToast('「本物かレプリカか」を保存しました');
+  });
+  cell.appendChild(form);
 }
 
 document.getElementById('detail-back').addEventListener('click', () => {
@@ -1125,7 +1261,14 @@ async function makeSpec(forceAi) {
     const response = await fetch(SPEC_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      // レプリカ・仕様車で元の車が分かっていれば、性能などは元の車のものを作る（見た目は似ていても中身は別の車のため）
+      body: JSON.stringify(entry.kind === 'replica' && entry.base ? {
+        maker: entry.maker,
+        name: entry.base,
+        model_code: '',
+        period: '不明',
+        years: '',
+      } : {
         maker: entry.maker,
         name: entry.name,
         model_code: entry.model_code,
@@ -1145,6 +1288,7 @@ async function makeSpec(forceAi) {
       ratingScale: data.ratingScale || 5, // 100点満点か、以前の5段階か
       specVersion: data.specVersion || 1, // 2＝評価の根拠と中古相場がある版
       createdAt: new Date().toISOString(),
+      basedOn: entry.kind === 'replica' && entry.base ? entry.base : '', // 元の車のデータで作ったとき
     };
     entry.dirty = true; // サーバーにも送る
     await dbPut(entry); // 作った図鑑データを記録に保存する（次からはAIを呼ばない）
@@ -1167,7 +1311,9 @@ async function makeSpec(forceAi) {
 // 車種の「見分け用の名前」を作る関数（空白や大文字小文字の違いは同じとみなす）
 function carKey(entry) {
   const clean = (value) => String(value || '').replace(/\s/g, '').toLowerCase();
-  return [entry.maker, entry.name, entry.model_code, entry.period].map(clean).join('|');
+  // レプリカは本物と別（中身の車が違うため）。元の車が同じレプリカどうしは使い回せる
+  return [entry.maker, entry.name, entry.model_code, entry.period, entry.kind === 'replica' ? `replica:${entry.base || ''}` : '']
+    .map(clean).join('|');
 }
 
 // 図鑑データを画面に表示する関数
@@ -1191,6 +1337,10 @@ function renderSpec(entry) {
     'このページの内容はAIが作った下書きです。数値が間違っていることがあります。' +
     '「不明」はAIが確かな情報を持っていなかった項目です。' +
     (original ? '「✎」の付いた値は、あなたが手で直した値です。' : '')));
+  if (entry.spec.basedOn) {
+    specContent.appendChild(makeElement('p', 'hint',
+      `この車はレプリカ・仕様車なので、性能などは元の車（${entry.spec.basedOn}）のデータです。`));
+  }
   if ((entry.spec.specVersion || 1) < 2) {
     specContent.appendChild(makeElement('p', 'hint small',
       '前の版で作ったデータなので、点数の根拠と中古車の相場がありません。下の「AIでもう一度作り直す」で追加されます。'));
@@ -1611,6 +1761,7 @@ function entryData(entry) {
     maker: entry.maker, name: entry.name, model_code: entry.model_code, period: entry.period,
     years: entry.years, place: entry.place, memo: entry.memo, method: entry.method,
     photoSource: entry.photoSource, createdAt: entry.createdAt, ai: entry.ai || null,
+    kind: entry.kind || 'real', base: entry.base || '',
   };
 }
 
@@ -1836,6 +1987,11 @@ async function buildNotices() {
     if (!entry.photo && !entry.serverId) {
       notices.push({ time: firstSeen(`nophoto:${entry.id}`), text: `「${name}」の写真が読めません。削除して登録し直してください。`, entry });
     }
+  });
+  // 実績（この端末で達成したもの。アップデート前から達成していた分は時刻なし）
+  const earned = readStore(BADGE_KEY, {});
+  BADGES.forEach((badge) => {
+    if (earned[badge.id] > 1) notices.push({ time: earned[badge.id], text: `実績「${badge.name}」を達成しました。`, action: ['実績を見る', 'screen-account'] });
   });
   notices.sort((a, b) => b.time - a.time);
   return notices;
@@ -2208,6 +2364,22 @@ document.getElementById('share-open').addEventListener('click', () => {
   location.href = document.getElementById('share-url').value;
 });
 
+// 公開するまでの時間の選び方（サーバーの PUBLISH_DELAY_HOURS と同じ値）
+const DELAY_CHOICES = [[0, 'すぐ'], [1, '1時間後'], [6, '6時間後'], [24, '24時間後（おすすめ）'], [72, '3日後']];
+function delaySelect(selected = 24) {
+  const select = document.createElement('select');
+  DELAY_CHOICES.forEach(([hours, label]) => select.appendChild(new Option(label, String(hours))));
+  select.value = String(selected);
+  return select;
+}
+function delayLabel(hours) {
+  return (DELAY_CHOICES.find(([h]) => h === Number(hours)) || [0, ''])[1].replace('（おすすめ）', '');
+}
+function whenText(ms) {
+  const when = new Date(ms);
+  return `${when.getMonth() + 1}月${when.getDate()}日 ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+}
+
 function renderPublish(entry) {
   publishArea.innerHTML = '';
   if (!cloudReady()) {
@@ -2224,8 +2396,31 @@ function renderPublish(entry) {
     const when = new Date(p.publishAt);
     publishArea.appendChild(makeElement('p', 'hint', p.hidden
       ? '通報があったため、運営者が確認するまで表示されません。'
-      : (shown ? 'みんなの投稿と公開図鑑に表示されています。'
-        : `${when.getMonth() + 1}月${when.getDate()}日 ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')} から表示されます。`)));
+      : (shown ? 'みんなの投稿と公開図鑑に表示されています。' : `${whenText(when)} から表示されます。`)));
+    // まだ表示されていなければ、表示する時間を変えられる（今から○時間後にする）
+    if (!shown && !p.hidden) {
+      const row = makeElement('div', 'reschedule-row');
+      const label = makeElement('label', '', '時間を変える：今から');
+      const select = delaySelect(24);
+      label.appendChild(select);
+      const change = makeElement('button', 'small-button', '変える');
+      change.addEventListener('click', async () => {
+        change.disabled = true;
+        try {
+          const data = await callMy('my/reschedule', { id: entry.serverId, delayHours: Number(select.value) });
+          entry.public = { ...entry.public, publishAt: data.publishAt };
+          await dbPut(entry);
+          resetRarity();
+          renderPublish(entry);
+          showToast(Number(select.value) === 0 ? '今すぐ表示されるようにしました' : `${whenText(data.publishAt)} に表示されるようにしました`);
+        } catch (error) {
+          showError(`時間を変えられませんでした：${error.message}`);
+          change.disabled = false;
+        }
+      });
+      row.append(label, change);
+      publishArea.appendChild(row);
+    }
     const stop = makeElement('button', 'small-button', '公開をやめる');
     stop.addEventListener('click', () => unpublishEntry(entry));
     publishArea.appendChild(stop);
@@ -2249,6 +2444,22 @@ function showPublishForm(entry) {
   prefLabel.appendChild(select);
   form.appendChild(prefLabel);
 
+  // 公開するまでの時間。すぐ出すと「今この近くにいる」ことが分かってしまうので、選べるようにしてある
+  const delayLabelEl = makeElement('label', '', '「みんな」に出るまでの時間');
+  const delay = delaySelect(24);
+  delay.name = 'delayHours';
+  delayLabelEl.appendChild(delay);
+  form.appendChild(delayLabelEl);
+  const delayHint = makeElement('p', 'hint small');
+  const updateDelayHint = () => {
+    delayHint.textContent = delay.value === '0'
+      ? 'すぐ公開すると、今この近くにいることや、車が今どこにあるかが分かってしまうことがあります。家や学校の近くで撮った車は、時間をあけるのがおすすめです。'
+      : '時間をあけると、あなたや車の持ち主が今どこにいるか分かりにくくなります。';
+  };
+  updateDelayHint();
+  delay.addEventListener('change', updateDelayHint);
+  form.appendChild(delayHint);
+
   const memoLabel = makeElement('label', 'check');
   const memoCheck = document.createElement('input');
   memoCheck.type = 'checkbox';
@@ -2268,7 +2479,7 @@ function showPublishForm(entry) {
   form.appendChild(okLabel);
 
   form.appendChild(makeElement('p', 'hint small',
-    `「${cloud.me.nickname}」の名前で公開されます。表示は24時間後からです。「公開をやめる」でいつでも消せます。`));
+    `「${cloud.me.nickname}」の名前で公開されます。表示は選んだ時間のあとからです。「公開をやめる」でいつでも消せます。`));
 
   const row = makeElement('div', 'button-row');
   const cancel = makeElement('button', 'small-button', 'やめる');
@@ -2295,11 +2506,14 @@ function showPublishForm(entry) {
         entry.syncedAt = saved.updatedAt;
         entry.dirty = false;
       }
-      const data = await callMy('my/publish', { id: entry.serverId, prefecture: select.value, withMemo: memoCheck.checked });
+      const data = await callMy('my/publish', {
+        id: entry.serverId, prefecture: select.value, withMemo: memoCheck.checked, delayHours: Number(delay.value),
+      });
       entry.public = { publishAt: data.publishAt, prefecture: select.value, withMemo: memoCheck.checked, hidden: false };
       await dbPut(entry);
+      resetRarity();
       renderPublish(entry);
-      showToast('公開しました（表示は24時間後から）');
+      showToast(delay.value === '0' ? '公開しました' : `公開しました（${delayLabel(delay.value)}に表示）`);
     } catch (error) {
       status.textContent = `公開できませんでした：${error.message}`;
       submit.disabled = false;
@@ -2314,6 +2528,7 @@ async function unpublishEntry(entry) {
     await callMy('my/unpublish', { id: entry.serverId });
     delete entry.public;
     await dbPut(entry);
+    resetRarity();
     renderPublish(entry);
     showToast('公開をやめました');
   } catch (error) {
@@ -2322,42 +2537,235 @@ async function unpublishEntry(entry) {
 }
 
 
-// ===== 他の人の公開図鑑を見る（アドレスに ?u=公開ID が付いているとき）=====
-const viewUserId = new URLSearchParams(location.search).get('u');
-if (viewUserId) showPublicZukan(viewUserId);
+// ===== レア度 =====
+// 「みんな」に表示されている中で、その車種を公開している人の数から★を決める（同じ人の何台目かは数えない）。
+// 公開している人がまだ少ないうちは、どの車も「幻」になってしまうので「集計中」にする（人数はサーバーが決める）。
+const RARITY_LEVELS = [ // [この人数まで, ★の数, 呼び名]
+  [1, 5, '幻'], [3, 4, '激レア'], [9, 3, 'レア'], [29, 2, 'ちょっと珍しい'], [Infinity, 1, 'よく見る'],
+];
+const RARITY_TTL = 5 * 60 * 1000; // 5分たったら数え直す
+const rarity = { counts: new Map(), total: null, min: 5, fetchedAt: 0, fresh: false };
+// 自分が公開・時間変更・公開をやめたあとは、数え直す（ブラウザに残っている古い答えも使わない）
+function resetRarity() {
+  rarity.counts.clear();
+  rarity.fetchedAt = 0;
+  rarity.fresh = true;
+  fillRarity(zukanList); // 図鑑の一覧の★も入れ直す
+}
 
-async function showPublicZukan(publicId) {
+async function loadRarity(keys) {
+  if (Date.now() - rarity.fetchedAt > RARITY_TTL) rarity.counts.clear();
+  const missing = [...new Set(keys)].filter((key) => key && !rarity.counts.has(key));
+  for (let i = 0; i < missing.length; i += 60) { // 1回に60車種まで
+    const url = new URL('rarity', WORKER_URL);
+    url.searchParams.set('keys', missing.slice(i, i + 60).join(','));
+    const response = await fetch(url, rarity.fresh ? { cache: 'no-cache' } : {});
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error('レア度を読み込めませんでした');
+    rarity.fresh = false;
+    Object.entries(data.counts).forEach(([key, n]) => rarity.counts.set(key, n));
+    rarity.total = data.totalUsers;
+    rarity.min = data.minUsers;
+    rarity.fetchedAt = Date.now();
+  }
+}
+
+function rarityInfo(key) {
+  if (rarity.total === null || !rarity.counts.has(key)) return null;
+  if (rarity.total < rarity.min) return { pending: true };
+  const n = rarity.counts.get(key);
+  const [, stars, label] = RARITY_LEVELS.find(([max]) => n <= max);
+  return { n, stars, label };
+}
+const starText = (stars) => '★'.repeat(stars) + '☆'.repeat(5 - stars);
+
+// カードに入れる、レア度の入れ物（あとで fillRarity が中身を入れる）
+function rarityPlaceholder(key) {
+  const el = makeElement('div', 'rarity');
+  el.dataset.rarityKey = key;
+  return el;
+}
+async function fillRarity(root) {
+  const els = [...root.querySelectorAll('[data-rarity-key]')];
+  if (els.length === 0) return;
+  try { await loadRarity(els.map((el) => el.dataset.rarityKey)); } catch { return; } // 通信できないときは出さない
+  els.forEach((el) => {
+    const info = rarityInfo(el.dataset.rarityKey);
+    if (!info || info.pending) { el.textContent = ''; return; }
+    el.textContent = `${starText(info.stars)} ${info.label}`;
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', `レア度 5段階の${info.stars}、${info.label}`);
+    el.className = `rarity rarity-${info.stars}`;
+  });
+}
+// 詳しいページなどの1行の説明
+async function showRarityLine(el, key) {
+  el.textContent = '';
+  el.dataset.for = key;
+  try { await loadRarity([key]); } catch { return; }
+  if (el.dataset.for !== key) return; // 待っている間に別の車を開いた
+  const info = rarityInfo(key);
+  if (!info) return;
+  el.textContent = info.pending
+    ? 'レア度：集計中（「みんな」に公開している人がまだ少ないため）'
+    : `レア度 ${starText(info.stars)} ${info.label}（この車種を公開している人：${info.n > 0 ? `${info.n}人` : 'まだいません'}）`;
+}
+
+// 公開された1台の、車種の見分け用の名前（サーバーが返すもの。古いサーバーなら自分で作る）
+const recordKey = (record) => record.modelKey || groupKey(record);
+
+
+// ===== 他の人の公開図鑑を見る =====
+// アドレスに ?u=公開ID が付いているとき（共有リンク）と、アプリの中（検索・投稿のニックネーム）から開く
+const viewUserId = new URLSearchParams(location.search).get('u');
+let publicReturnScreen = 'screen-feed';
+if (viewUserId) showPublicZukan(viewUserId, null);
+
+async function showPublicZukan(publicId, fromScreen) {
+  publicReturnScreen = fromScreen || 'screen-feed';
+  document.getElementById('public-start').hidden = Boolean(fromScreen); // リンクから来た人にだけ「自分も作る」を出す
   showScreen('screen-public');
+  window.scrollTo(0, 0);
   const title = document.getElementById('public-title');
   const status = document.getElementById('public-status');
   const list = document.getElementById('public-list');
+  list.innerHTML = '';
+  title.textContent = '公開図鑑';
   status.textContent = '読み込み中…';
   try {
     const response = await fetch(new URL(`u/${encodeURIComponent(publicId)}`, WORKER_URL));
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(data?.error || '図鑑が見つかりません');
     title.textContent = `${data.nickname}さんの図鑑`;
-    status.textContent = data.entries.length > 0 ? `${data.entries.length}台が公開されています。` : 'まだ表示できる車がありません。';
-    list.innerHTML = '';
+    // 同じ車種をまとめて、自分の図鑑と同じようにメーカーごとに並べる
+    const map = new Map();
     data.entries.forEach((record) => {
-      const card = makeElement('li', 'zukan-card');
-      const img = document.createElement('img');
-      img.alt = record.name;
-      img.loading = 'lazy';
-      img.src = photoUrlOf(record.id);
-      card.appendChild(img);
-      const text = makeElement('div', 'card-text');
-      text.appendChild(makeElement('div', 'card-name', record.name));
-      text.appendChild(makeElement('div', '', record.maker));
-      if (record.prefecture) text.appendChild(makeElement('div', '', record.prefecture));
-      card.appendChild(text);
-      card.addEventListener('click', () => openPost(record.id, record, 'screen-public'));
-      list.appendChild(card);
+      const key = recordKey(record);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(record);
     });
+    const groups = [...map].map(([key, items]) => ({ key, items }));
+    status.textContent = data.entries.length > 0 ? `${groups.length}車種・${data.entries.length}台が公開されています。` : 'まだ表示できる車がありません。';
+    renderMakerSections(list, groups, makePublicCard, 'public-maker');
+    fillRarity(list);
   } catch (error) {
-    title.textContent = '公開図鑑';
     status.textContent = `表示できませんでした：${error.message}`;
   }
+}
+
+// 他の人の図鑑のカード（押すと、その車種のいちばん新しい投稿を開く）
+function makePublicCard({ key, items }) {
+  const latest = items[0];
+  const card = makeElement('li', 'zukan-card');
+  const img = document.createElement('img');
+  img.alt = latest.name;
+  img.loading = 'lazy';
+  img.src = photoUrlOf(latest.id);
+  card.appendChild(img);
+  if (items.length > 1) card.appendChild(makeElement('span', 'count-badge', `×${items.length}`));
+  const text = makeElement('div', 'card-text');
+  const nameLine = makeElement('div', 'card-name', stripMaker(latest.maker, latest.name));
+  const tag = replicaTag(latest.kind);
+  if (tag) nameLine.appendChild(tag);
+  text.appendChild(nameLine);
+  text.appendChild(rarityPlaceholder(key));
+  if (latest.prefecture) text.appendChild(makeElement('div', '', latest.prefecture));
+  card.appendChild(text);
+  card.addEventListener('click', () => openPost(latest.id, latest, 'screen-public'));
+  return card;
+}
+document.getElementById('public-back').addEventListener('click', () => {
+  if (viewUserId && publicReturnScreen === 'screen-feed' && !feed.started) loadFeed(true);
+  showScreen(publicReturnScreen);
+});
+
+// ニックネームを押したら、アプリの中でその人の図鑑を開く（リンクとしても残すので、長押しで共有もできる）
+function userLinkTo(publicId, nickname, fromScreen, className = '') {
+  const link = makeElement('a', className, nickname || '名無しの車好き');
+  link.href = `${location.pathname}?u=${publicId}`;
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    showPublicZukan(publicId, fromScreen);
+  });
+  return link;
+}
+
+
+// ===== 検索（アカウントと、公開された車）=====
+const searchForm = document.getElementById('search-form');
+const searchInput = document.getElementById('search-input');
+const searchResults = document.getElementById('search-results');
+const searchStatus = document.getElementById('search-status');
+let searchSerial = 0; // 古い検索の答えがあとから来ても無視するための番号
+
+searchForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  searchInput.blur(); // スマホのキーボードを閉じる
+  runSearch(searchInput.value);
+});
+document.getElementById('search-clear').addEventListener('click', clearSearch);
+
+async function runSearch(text) {
+  const q = text.trim();
+  if (!q) { clearSearch(); return; }
+  const serial = ++searchSerial;
+  searchResults.hidden = false;
+  document.getElementById('feed-area').hidden = true;
+  searchStatus.textContent = '探しています…';
+  const users = document.getElementById('search-users');
+  const cars = document.getElementById('search-cars');
+  users.innerHTML = '';
+  cars.innerHTML = '';
+  try {
+    const url = new URL('search', WORKER_URL);
+    url.searchParams.set('q', q);
+    const response = await fetch(url);
+    const data = await response.json().catch(() => null);
+    if (serial !== searchSerial) return;
+    if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    data.users.forEach((user) => {
+      const li = makeElement('li', 'user-row');
+      li.appendChild(userLinkTo(user.publicId, user.nickname, 'screen-feed', 'user-name'));
+      li.appendChild(makeElement('span', 'user-count', `${user.count}台を公開`));
+      users.appendChild(li);
+    });
+    data.entries.forEach((record) => cars.appendChild(makeSearchCard(record)));
+    document.getElementById('search-users-title').hidden = data.users.length === 0;
+    document.getElementById('search-cars-title').hidden = data.entries.length === 0;
+    searchStatus.textContent = data.users.length + data.entries.length === 0
+      ? `「${q}」は見つかりませんでした（公開されている車とアカウントだけを探します）。`
+      : `「${q}」：アカウント${data.users.length}件・車${data.entries.length}台`;
+    fillRarity(cars);
+  } catch (error) {
+    if (serial === searchSerial) searchStatus.textContent = `探せませんでした：${error.message}`;
+  }
+}
+
+function clearSearch() {
+  searchSerial += 1;
+  searchInput.value = '';
+  searchResults.hidden = true;
+  document.getElementById('feed-area').hidden = false;
+  if (!feed.started) loadFeed(true);
+}
+
+function makeSearchCard(record) {
+  const card = makeElement('li', 'zukan-card');
+  const img = document.createElement('img');
+  img.alt = record.name;
+  img.loading = 'lazy';
+  img.src = photoUrlOf(record.id);
+  card.appendChild(img);
+  const text = makeElement('div', 'card-text');
+  const nameLine = makeElement('div', 'card-name', fullName(record.maker, record.name));
+  const tag = replicaTag(record.kind);
+  if (tag) nameLine.appendChild(tag);
+  text.appendChild(nameLine);
+  text.appendChild(rarityPlaceholder(recordKey(record)));
+  text.appendChild(makeElement('div', '', `${record.nickname || '名無しの車好き'}さん`));
+  card.appendChild(text);
+  card.addEventListener('click', () => openPost(record.id, record, 'screen-feed'));
+  return card;
 }
 
 
@@ -2407,15 +2815,20 @@ function renderPost(record) {
   img.src = photoUrlOf(record.id);
   postContent.appendChild(img);
   postContent.appendChild(makeElement('h2', 'detail-title', fullName(record.maker, record.name)));
+  const postTag = replicaTag(record.kind);
+  if (postTag) postContent.lastChild.appendChild(postTag);
+  const rarityLine = makeElement('p', 'rarity-line');
+  postContent.appendChild(rarityLine);
+  showRarityLine(rarityLine, recordKey(record));
   const by = makeElement('p', 'hint');
-  const userLink = makeElement('a', '', `${record.nickname || '名無しの車好き'}さんの図鑑を見る`);
-  userLink.href = `${location.pathname}?u=${record.publicId}`;
+  const userLink = userLinkTo(record.publicId, `${record.nickname || '名無しの車好き'}さんの図鑑を見る`, 'screen-post');
   by.appendChild(userLink);
   postContent.appendChild(by);
   const rows = [
     ['型式', record.model_code || '—'],
     ['前期・中期・後期', record.period || '不明'],
     ['年代', record.years || '—'],
+    ['本物かレプリカか', kindText(record)],
     ['見た場所', record.prefecture || '非公開'],
     ['公開', record.publishAt ? timeAgo(record.publishAt) : '—'],
   ];
@@ -2500,9 +2913,10 @@ async function loadFeed(reset) {
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
     data.items.forEach((item) => feedList.appendChild(makeFeedCard(item)));
+    fillRarity(feedList);
     feed.next = data.next;
     feed.done = !data.next;
-    if (feedList.children.length === 0) feedStatus.textContent = 'まだ投稿がありません。図鑑から車を公開してみましょう（24時間後にここに出ます）。';
+    if (feedList.children.length === 0) feedStatus.textContent = 'まだ投稿がありません。図鑑から車を公開してみましょう（選んだ時間のあとに、ここに出ます）。';
     else feedStatus.textContent = feed.done ? 'ここまでです' : '';
   } catch (error) {
     feedStatus.textContent = `読み込めませんでした：${error.message}`;
@@ -2515,9 +2929,7 @@ function makeFeedCard(item) {
   const card = makeElement('li', 'feed-card');
   card.dataset.post = item.id;
   const head = makeElement('div', 'feed-card-head');
-  const who = makeElement('a', 'feed-user', item.nickname || '名無しの車好き');
-  who.href = `${location.pathname}?u=${item.publicId}`;
-  head.appendChild(who);
+  head.appendChild(userLinkTo(item.publicId, item.nickname, 'screen-feed', 'feed-user'));
   head.appendChild(makeElement('span', 'feed-meta', [item.prefecture, timeAgo(item.publishAt)].filter(Boolean).join('・')));
   card.appendChild(head);
   const img = document.createElement('img');
@@ -2527,7 +2939,10 @@ function makeFeedCard(item) {
   img.src = photoUrlOf(item.id);
   card.appendChild(img);
   const name = makeElement('div', 'feed-name', fullName(item.maker, item.name));
+  const tag = replicaTag(item.kind);
+  if (tag) name.appendChild(tag);
   card.appendChild(name);
+  card.appendChild(rarityPlaceholder(recordKey(item)));
   const sub = [item.model_code, item.period !== '不明' ? item.period : ''].filter(Boolean).join('・');
   if (sub) card.appendChild(makeElement('div', 'feed-sub', sub));
   const open = () => openPost(item.id, item, 'screen-feed');
@@ -2547,6 +2962,216 @@ if ('IntersectionObserver' in window) {
     if (visible && onFeed && feed.started && !feed.done) loadFeed(false);
   }, { rootMargin: '400px' }).observe(feedStatus);
 }
+
+// ===== 実績バッジ =====
+// この端末の図鑑から数える（サーバーは使わない）。一度達成したら、記録を消しても達成のまま
+const BADGE_KEY = 'jdmzukan.badges';
+const BADGES = [
+  { id: 'first', mark: '初', name: 'はじめの1台', desc: '1台を登録する', need: 1, have: (s) => s.total },
+  { id: 'ten', mark: '10', name: '10台', desc: '10台を登録する', need: 10, have: (s) => s.total },
+  { id: 'fifty', mark: '50', name: '50台', desc: '50台を登録する', need: 50, have: (s) => s.total },
+  { id: 'hundred', mark: '100', name: '100台', desc: '100台を登録する', need: 100, have: (s) => s.total },
+  { id: 'day10', mark: '日', name: '1日に10台', desc: '同じ日に10台を登録する', need: 10, have: (s) => s.bestDay },
+  { id: 'makers', mark: '社', name: '5つのメーカー', desc: '5つのメーカーの車を登録する', need: 5, have: (s) => s.makers },
+  { id: 'rotary', mark: '回', name: 'ロータリー3台', desc: 'ロータリーエンジンの車を3台登録する', need: 3, have: (s) => s.rotary },
+  { id: 'gtr', mark: 'GT', name: 'GT-R 3台', desc: 'GT-R（レプリカ以外）を3台登録する', need: 3, have: (s) => s.gtr },
+  { id: 'nineties', mark: '90', name: '90年代ヒーロー', desc: '1990年代の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.nineties },
+  { id: 'again', mark: '再', name: 'また会えた', desc: '同じ車種を5回登録する', need: 5, have: (s) => s.maxSame },
+  { id: 'replica', mark: '仕', name: 'そっくりさん', desc: 'レプリカ・仕様車を1台登録する', need: 1, have: (s) => s.replica },
+  { id: 'night', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
+  { id: 'pages', mark: '頁', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
+  { id: 'publish', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
+];
+
+// ロータリー車：マツダ系の「RX-7」「RX-8」「コスモ」「サバンナ」など、または図鑑ページのエンジン欄に「ロータリー」
+// （レクサスの「RX」を数えないように、名前で見るのはマツダ系だけ）
+const MAZDA_FAMILY = ['マツダ', 'ユーノス', 'アンフィニ', 'eunos', 'efini'].map(normalizeText);
+function isRotary(entry) {
+  if (/ロータリー/.test(entry.spec?.result?.specs?.engine || '')) return true;
+  return MAZDA_FAMILY.includes(normalizeMaker(entry.maker)) && /rx[2-8]|rx500|コスモ|サバンナ|ロータリー/.test(normalizeText(entry.name));
+}
+// 「1991〜2002」のような年代の欄の、はじめの年
+function firstYear(entry) {
+  const match = String(entry.years || '').normalize('NFKC').match(/(19|20)\d{2}/);
+  return match ? Number(match[0]) : null;
+}
+
+function badgeStats(entries) {
+  const perDay = new Map();
+  const perModel = new Map();
+  const pages = new Set();
+  entries.forEach((entry) => {
+    const day = new Date(entry.createdAt).toDateString();
+    perDay.set(day, (perDay.get(day) || 0) + 1);
+    const key = groupKey(entry);
+    perModel.set(key, (perModel.get(key) || 0) + 1);
+    if (entry.spec) pages.add(key);
+  });
+  const year = (entry) => firstYear(entry);
+  return {
+    total: entries.length,
+    bestDay: Math.max(0, ...perDay.values()),
+    makers: new Set(entries.map((e) => normalizeMaker(e.maker))).size,
+    rotary: entries.filter(isRotary).length,
+    gtr: entries.filter((e) => e.kind !== 'replica' && normalizeText(e.name).includes('gtr')).length,
+    nineties: entries.filter((e) => year(e) >= 1990 && year(e) <= 1999).length,
+    maxSame: Math.max(0, ...perModel.values()),
+    replica: entries.filter((e) => e.kind === 'replica').length,
+    night: entries.filter((e) => { const h = new Date(e.createdAt).getHours(); return h >= 22 || h < 4; }).length,
+    pages: pages.size,
+    published: entries.filter((e) => e.public).length,
+  };
+}
+
+// 図鑑が変わるたびに呼ぶ。新しく達成したものがあれば、短いお知らせを出す
+function checkBadges(entries) {
+  const stats = badgeStats(entries);
+  const stored = readStore(BADGE_KEY, null);
+  const earned = stored || {};
+  const fresh = [];
+  BADGES.forEach((badge) => {
+    if (!earned[badge.id] && badge.have(stats) >= badge.need) {
+      // この版にして最初の1回は、前から達成していた分として時刻を残さない（お知らせを一度にたくさん出さない）
+      earned[badge.id] = stored ? Date.now() : 1;
+      fresh.push(badge);
+    }
+  });
+  if (fresh.length > 0 || !stored) writeStore(BADGE_KEY, earned);
+  renderBadges(stats, earned);
+  if (stored && fresh.length > 0) {
+    // 登録のお知らせのあとに出す
+    setTimeout(() => {
+      showToast(fresh.length === 1 ? `実績「${fresh[0].name}」を達成！` : `実績を${fresh.length}つ達成！`);
+      updateNoticeDot();
+    }, 0);
+  }
+}
+
+function renderBadges(stats, earned) {
+  const list = document.getElementById('badge-list');
+  list.innerHTML = '';
+  let count = 0;
+  BADGES.forEach((badge) => {
+    const done = Boolean(earned[badge.id]);
+    if (done) count += 1;
+    const li = makeElement('li', `achv${done ? ' is-earned' : ''}`);
+    li.appendChild(makeElement('span', 'achv-mark', badge.mark)).setAttribute('aria-hidden', 'true');
+    const text = makeElement('div', 'achv-text');
+    text.appendChild(makeElement('p', 'achv-name', badge.name));
+    text.appendChild(makeElement('p', 'achv-desc', done
+      ? `${badge.desc}（達成）`
+      : `${badge.desc}（あと${badge.need - Math.min(badge.have(stats), badge.need)}）`));
+    li.appendChild(text);
+    list.appendChild(li);
+  });
+  document.getElementById('badge-count').textContent = `${count}／${BADGES.length}`;
+}
+
+
+// ===== 使い方（チュートリアル）=====
+// 初めて開いたときに1回だけ出す。メニューの「使い方を見る」からいつでも開ける
+const TUTORIAL_KEY = 'jdmzukan.tutorialDone';
+const TUTORIAL = [
+  { art: 'camera', title: '車図鑑へようこそ',
+    text: '街で見つけた車を撮って、自分だけの図鑑を作るアプリです。同じ車種は1つにまとまり、メーカーごとに並びます。' },
+  { art: 'steps', title: '撮る → ぼかす → 登録',
+    text: '下の真ん中の赤いボタンから撮影します。ナンバーは、指でなぞって四角く囲むとモザイクがかかります。' },
+  { art: 'book', title: '車種はAIか自分で',
+    text: 'わからない車は「AIで判定」。図鑑ページ（性能や特徴）もAIが作り、間違いは自分で直せます。レプリカ・○○仕様の車は、登録のときに選べます。' },
+  { art: 'people', title: 'みんなと楽しむ',
+    text: 'ログインすると、選んだ時間のあとに「みんな」へ公開できます。ほかの人の図鑑を探したり、レア度や実績を集めたりできます。' },
+];
+const tutorial = document.getElementById('tutorial');
+let tutorialPage = 0;
+let tutorialReturnFocus = null;
+
+function tutorialArt(kind) {
+  const box = document.getElementById('tutorial-art');
+  box.innerHTML = '';
+  if (kind === 'steps') {
+    const steps = makeElement('ol', 'stepper is-mini');
+    ['撮る', 'ぼかす', '登録'].forEach((label, i) => {
+      const li = makeElement('li', i === 1 ? 'is-current' : (i === 0 ? 'is-done' : ''));
+      li.appendChild(makeElement('span', 'step-num', String(i + 1)));
+      li.appendChild(document.createTextNode(label));
+      steps.appendChild(li);
+    });
+    box.appendChild(steps);
+    return;
+  }
+  // 下のタブの絵を借りてくる
+  const source = { camera: '.tab-camera svg', book: '.tab[data-screen="screen-zukan"] svg', people: '.tab[data-screen="screen-feed"] svg' }[kind];
+  const svg = document.querySelector(source)?.cloneNode(true);
+  if (!svg) return;
+  const circle = makeElement('span', kind === 'camera' ? 'tutorial-icon is-red' : 'tutorial-icon');
+  circle.appendChild(svg);
+  box.appendChild(circle);
+}
+
+function showTutorialPage(page) {
+  tutorialPage = Math.max(0, Math.min(TUTORIAL.length - 1, page));
+  const item = TUTORIAL[tutorialPage];
+  const last = tutorialPage === TUTORIAL.length - 1;
+  tutorialArt(item.art);
+  document.getElementById('tutorial-step').textContent = `${tutorialPage + 1} / ${TUTORIAL.length}`;
+  document.getElementById('tutorial-title').textContent = item.title;
+  document.getElementById('tutorial-text').textContent = item.text;
+  document.getElementById('tutorial-prev').hidden = tutorialPage === 0;
+  document.getElementById('tutorial-skip').hidden = last;
+  document.getElementById('tutorial-next').textContent = last ? 'はじめる' : '次へ';
+  const dots = document.getElementById('tutorial-dots');
+  dots.innerHTML = '';
+  TUTORIAL.forEach((_, i) => dots.appendChild(makeElement('span', i === tutorialPage ? 'is-current' : '')));
+  document.getElementById('tutorial-title').focus(); // 読み上げで、ページが変わったことが分かるように
+}
+
+function openTutorial() {
+  tutorialReturnFocus = document.activeElement;
+  tutorial.hidden = false;
+  document.body.classList.add('menu-open'); // 後ろの画面をスクロールさせない
+  showTutorialPage(0);
+}
+function closeTutorial() {
+  tutorial.hidden = true;
+  document.body.classList.remove('menu-open');
+  writeStore(TUTORIAL_KEY, true);
+  if (tutorialReturnFocus && tutorialReturnFocus.focus) tutorialReturnFocus.focus();
+}
+document.getElementById('tutorial-next').addEventListener('click', () => {
+  if (tutorialPage === TUTORIAL.length - 1) closeTutorial();
+  else showTutorialPage(tutorialPage + 1);
+});
+document.getElementById('tutorial-prev').addEventListener('click', () => showTutorialPage(tutorialPage - 1));
+document.getElementById('tutorial-skip').addEventListener('click', closeTutorial);
+tutorial.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { closeTutorial(); return; }
+  if (event.key !== 'Tab') return;
+  // Tab キーで、説明の外に移らないようにする
+  const buttons = [...tutorial.querySelectorAll('button')].filter((b) => !b.hidden);
+  const first = buttons[0];
+  const lastButton = buttons[buttons.length - 1];
+  if (event.shiftKey && (document.activeElement === first || document.activeElement.id === 'tutorial-title')) {
+    event.preventDefault(); lastButton.focus();
+  } else if (!event.shiftKey && document.activeElement === lastButton) {
+    event.preventDefault(); first.focus();
+  }
+});
+// 指で左右にはらってもページを移れる
+let tutorialTouchX = null;
+tutorial.addEventListener('touchstart', (event) => { tutorialTouchX = event.touches[0].clientX; }, { passive: true });
+tutorial.addEventListener('touchend', (event) => {
+  if (tutorialTouchX === null) return;
+  const dx = event.changedTouches[0].clientX - tutorialTouchX;
+  tutorialTouchX = null;
+  if (dx < -50 && tutorialPage < TUTORIAL.length - 1) showTutorialPage(tutorialPage + 1);
+  if (dx > 50) showTutorialPage(tutorialPage - 1);
+});
+document.getElementById('menu-tutorial').addEventListener('click', () => {
+  setMenu(false);
+  openTutorial();
+});
+// 初めて開いたとき（他の人の図鑑のリンクから来たときは、まずその図鑑を見せる）
+if (!readStore(TUTORIAL_KEY, false) && !viewUserId) openTutorial();
 
 // 最初の表示
 updateHeaderButton();

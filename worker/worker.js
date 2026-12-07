@@ -53,7 +53,11 @@ const IDENTIFY_PROMPT = `あなたは日本車、特にJDMに詳しい自動車�
 - エンブレムや車名の文字を読んで判断した場合は used_text を true にする。
 - 背景の看板や説明パネルの文字は、車の年式などの根拠に使わない。
 - 社外エアロ、ホイール交換などの改造が見える場合は note に書く。
-- 車が写っていない、または判別できない場合は is_car を false にし、candidates は空にする。`;
+- 車が写っていない、または判別できない場合は is_car を false にし、candidates は空にする。
+- replica_check：レプリカや「○○仕様」が多い車（例：スカイラインGT-T を GT-R 仕様に、ハコスカの GT-R 仕様、AE86 のレビン／トレノ顔の付け替え、NSX-R 仕様など）の場合は possible を true にする。
+  looks_like には見た目が似せている車、base_guess には考えられる元の車（ベース車）を書く（わからなければ「不明」）。
+  clues には、写真で確かめられる見分けのポイント（エンブレム、フェンダーの張り出し、ホイール、マフラー、内装など）を日本語で短く書く。
+  写真だけでは本物かどうか決められないことが多いので、断定はしない。レプリカが少ない車なら possible は false にし、ほかは空文字でよい。`;
 
 const IDENTIFY_SCHEMA = {
   type: 'object',
@@ -78,8 +82,20 @@ const IDENTIFY_SCHEMA = {
       },
     },
     note: { type: 'string' },
+    // レプリカ・仕様車の可能性（v0.20〜）。本物かどうかは写真だけでは決められないので、見分けるポイントを返す
+    replica_check: {
+      type: 'object',
+      properties: {
+        possible: { type: 'boolean' },
+        looks_like: { type: 'string' },
+        base_guess: { type: 'string' },
+        clues: { type: 'string' },
+      },
+      required: ['possible', 'looks_like', 'base_guess', 'clues'],
+      additionalProperties: false,
+    },
   },
-  required: ['is_car', 'candidates', 'note'],
+  required: ['is_car', 'candidates', 'note', 'replica_check'],
   additionalProperties: false,
 };
 
@@ -210,7 +226,7 @@ export default {
 
     // 公開された図鑑と写真は、誰でも見られる（どのページからでも読める）
     if (request.method === 'GET') {
-      const routes = { u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry };
+      const routes = { u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry, search: handleSearch, rarity: handleRarity };
       const first = url.pathname.split('/')[1];
       if (url.pathname === '/feed' || routes[first]) {
         if (!env.DB || !env.PUBLIC) return json({ error: 'サーバーの設定が足りません' }, 500, { 'Access-Control-Allow-Origin': '*' });
@@ -247,7 +263,8 @@ export default {
     const userRoutes = {
       '/me': handleMe, '/me/nickname': handleNickname,
       '/my/list': handleMyList, '/my/save': handleMySave, '/my/photo': handleMyPhoto, '/my/delete': handleMyDelete,
-      '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/delete-account': handleDeleteAccount,
+      '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/reschedule': handleMyReschedule,
+      '/my/delete-account': handleDeleteAccount,
     };
     if (userRoutes[path]) {
       const missing = missingSetup(env, cors, true);
@@ -418,7 +435,10 @@ function toBase64(bytes) {
 // ・通報された投稿は非表示にして、管理者が確認する（表示に戻す／削除／利用停止）。
 
 const FIREBASE_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
-const PUBLISH_DELAY_MS = 24 * 60 * 60 * 1000; // 公開されるまでの待ち時間（24時間）
+const PUBLISH_DELAY_HOURS = [0, 1, 6, 24, 72]; // 公開するまでの時間として選べるもの（時間）
+const DEFAULT_PUBLISH_DELAY_HOURS = 24;          // 選ばなかったときは24時間後（今いる場所が分かりにくくなる）
+const RARITY_MIN_USERS = 5;                      // 公開している人がこの人数より少ないうちは、レア度を「集計中」にする
+const KINDS = ['real', 'replica', 'unknown'];   // 本物（ノーマル）／レプリカ・仕様車／わからない
 const MAX_ENTRIES_PER_USER = 300;             // 1人が保存できる最大の台数（無料枠を守るため）
 const UPLOAD_PER_DAY = 100;                    // 1人が1日に保存できる回数
 const PUBLISH_PER_DAY = 30;                    // 1人が1日に公開できる回数
@@ -457,7 +477,8 @@ const SCHEMA = [
      period TEXT NOT NULL DEFAULT '不明', years TEXT NOT NULL DEFAULT '',
      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, has_photo INTEGER NOT NULL DEFAULT 0,
      is_public INTEGER NOT NULL DEFAULT 0, prefecture TEXT NOT NULL DEFAULT '', public_memo TEXT NOT NULL DEFAULT '',
-     publish_at INTEGER, hidden INTEGER NOT NULL DEFAULT 0)`,
+     publish_at INTEGER, hidden INTEGER NOT NULL DEFAULT 0,
+     model_key TEXT NOT NULL DEFAULT '', search_text TEXT NOT NULL DEFAULT '')`,
   'CREATE INDEX IF NOT EXISTS entries_uid ON entries(uid)',
   'CREATE INDEX IF NOT EXISTS entries_feed ON entries(is_public, hidden, publish_at)',
   `CREATE TABLE IF NOT EXISTS reports (
@@ -467,11 +488,72 @@ const SCHEMA = [
      id TEXT PRIMARY KEY, message TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', uid TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)`,
 ];
+// v0.20 で足した列（前からあるデータベースには「列を足す」命令を送る。すでにあればエラーになるので無視する）
+const ADDED_COLUMNS = [
+  "ALTER TABLE entries ADD COLUMN model_key TEXT NOT NULL DEFAULT ''",   // 車種の見分け用の名前（レア度に使う）
+  "ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''", // 検索用の文字
+];
 let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  for (const sql of ADDED_COLUMNS) {
+    try { await env.DB.prepare(sql).run(); } catch (error) {
+      if (!/duplicate column/i.test(String(error?.message || error))) throw error;
+    }
+  }
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS entries_model ON entries(model_key)').run();
+  // 前からある記録に、見分け用の名前と検索用の文字を入れる（1回目だけ。多いときは次の呼び出しで続きをする）
+  const { results } = await env.DB.prepare("SELECT id, data FROM entries WHERE model_key = '' LIMIT 500").all();
+  if (results.length > 0) {
+    await env.DB.batch(results.map((row) => {
+      const data = cleanEntryData(JSON.parse(row.data || '{}'));
+      return env.DB.prepare('UPDATE entries SET model_key = ?, search_text = ? WHERE id = ?')
+        .bind(modelKeyOf(data), searchTextOf(data), row.id);
+    }));
+    if (results.length === 500) return; // まだ残りがある：schemaReady にしないで、次の呼び出しで続ける
+  }
   schemaReady = true;
+}
+
+// ----- 車種の見分け用の名前（アプリの app.js の groupKey と同じ作り方。片方を変えたら、もう片方も変える）-----
+const MAKER_ALIASES = [
+  ['トヨタ', ['toyota', 'トヨタ自動車']], ['日産', ['nissan', '日産自動車', 'ニッサン']],
+  ['ホンダ', ['honda', '本田', '本田技研', '本田技研工業']], ['マツダ', ['mazda', '東洋工業']],
+  ['三菱', ['mitsubishi', '三菱自動車', '三菱自動車工業', 'ミツビシ']], ['スバル', ['subaru', '富士重工', '富士重工業']],
+  ['スズキ', ['suzuki']], ['ダイハツ', ['daihatsu', 'ダイハツ工業']], ['レクサス', ['lexus']],
+  ['いすゞ', ['isuzu', 'いすず', 'イスズ']], ['光岡', ['mitsuoka', '光岡自動車']],
+];
+function normalizeText(value) {
+  return String(value || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/ヴァ/g, 'バ').replace(/ヴィ/g, 'ビ').replace(/ヴェ/g, 'ベ').replace(/ヴォ/g, 'ボ').replace(/ヴ/g, 'ブ')
+    .replace(/[\s・･\-‐－—–_.。、,]/g, '');
+}
+function normalizeMaker(maker) {
+  const m = normalizeText(maker);
+  for (const [name, aliases] of MAKER_ALIASES) {
+    if (m === normalizeText(name) || aliases.some((alias) => normalizeText(alias) === m)) return normalizeText(name);
+  }
+  return m;
+}
+function stripMaker(maker, name) {
+  const m = String(maker || '').trim();
+  const n = String(name || '').trim();
+  if (m && n.startsWith(m)) return n.slice(m.length).trim() || n;
+  return n;
+}
+// 例：「マツダ」「RX-7」→「マツダ|rx7」。レプリカ・仕様車は本物と分けて数えるので「|replica」を付ける
+function modelKeyOf(data) {
+  const key = `${normalizeMaker(data.maker)}|${normalizeText(stripMaker(data.maker, data.name))}`;
+  return data.kind === 'replica' ? `${key}|replica` : key;
+}
+// 検索用の文字：メーカー＋車名＋型式（＋レプリカならベース車）。すべて表記ゆれをそろえた形
+function searchTextOf(data) {
+  const parts = [normalizeMaker(data.maker), normalizeText(stripMaker(data.maker, data.name)), normalizeText(data.model_code)];
+  if (data.kind === 'replica') parts.push('レプリカ', normalizeText(data.base));
+  return parts.join(' ');
 }
 
 // 必要な設定がそろっているか確かめる（足りなければエラーの答えを返す）
@@ -636,6 +718,8 @@ function cleanEntryData(d) {
     method: d.method === 'ai' ? 'ai' : 'manual',
     photoSource: d.photoSource === 'camera' ? 'camera' : 'library',
     createdAt: clip(d.createdAt, 30),
+    kind: KINDS.includes(d.kind) ? d.kind : 'real', // 本物／レプリカ・仕様車／わからない
+    base: d.kind === 'replica' ? clip(d.base, 60) : '', // レプリカのときの元の車（ベース車）
     ai,
   };
 }
@@ -664,9 +748,9 @@ async function handleMySave(request, env, cors, me) {
     if (!ID_PATTERN.test(String(body.id))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
     const result = await env.DB.prepare(
       `UPDATE entries SET data = ?, spec = COALESCE(?, spec), maker = ?, name = ?, model_code = ?, period = ?, years = ?,
-       public_memo = CASE WHEN public_memo != '' THEN ? ELSE '' END, updated_at = ? WHERE id = ? AND uid = ?`,
+       public_memo = CASE WHEN public_memo != '' THEN ? ELSE '' END, model_key = ?, search_text = ?, updated_at = ? WHERE id = ? AND uid = ?`,
     ).bind(JSON.stringify(data), spec, data.maker, data.name, data.model_code, data.period, data.years,
-      data.memo, now, body.id, me.uid).run();
+      data.memo, modelKeyOf(data), searchTextOf(data), now, body.id, me.uid).run();
     if (!result.meta.changes) return json({ error: 'その記録は見つかりません（別のスマホで削除されたかもしれません）' }, 404, cors);
     return json({ id: body.id, updatedAt: now }, 200, cors);
   }
@@ -683,9 +767,10 @@ async function handleMySave(request, env, cors, me) {
   const id = randomId(14);
   await env.PUBLIC.put(photoKey(id), photo);
   await env.DB.prepare(
-    `INSERT INTO entries (id, uid, data, spec, maker, name, model_code, period, years, created_at, updated_at, has_photo)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-  ).bind(id, me.uid, JSON.stringify(data), spec, data.maker, data.name, data.model_code, data.period, data.years, now, now).run();
+    `INSERT INTO entries (id, uid, data, spec, maker, name, model_code, period, years, created_at, updated_at, has_photo, model_key, search_text)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+  ).bind(id, me.uid, JSON.stringify(data), spec, data.maker, data.name, data.model_code, data.period, data.years, now, now,
+    modelKeyOf(data), searchTextOf(data)).run();
   return json({ id, updatedAt: now }, 200, cors);
 }
 
@@ -712,7 +797,13 @@ async function handleMyDelete(request, env, cors, me) {
   return json({ ok: true }, 200, cors);
 }
 
-// POST /my/publish … 公開する { id, prefecture, withMemo }
+// 送られた「公開するまでの時間」を、選べる値に直す（変な値なら24時間）
+function publishDelayMs(hours) {
+  const h = Number(hours);
+  return (PUBLISH_DELAY_HOURS.includes(h) ? h : DEFAULT_PUBLISH_DELAY_HOURS) * 60 * 60 * 1000;
+}
+
+// POST /my/publish … 公開する { id, prefecture, withMemo, delayHours }
 async function handleMyPublish(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
   if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
@@ -727,9 +818,23 @@ async function handleMyPublish(request, env, cors, me) {
   }
   const prefecture = PREFECTURES.includes(body.prefecture) ? body.prefecture : '';
   const memo = body.withMemo ? JSON.parse(row.data).memo || '' : '';
-  const publishAt = row.is_public && row.publish_at ? row.publish_at : Date.now() + PUBLISH_DELAY_MS;
+  // すでに公開していれば、表示される時刻はそのまま（時間を変えるときは /my/reschedule）
+  const publishAt = row.is_public && row.publish_at ? row.publish_at : Date.now() + publishDelayMs(body.delayHours);
   await env.DB.prepare('UPDATE entries SET is_public = 1, prefecture = ?, public_memo = ?, publish_at = ? WHERE id = ? AND uid = ?')
     .bind(prefecture, memo, publishAt, body.id, me.uid).run();
+  return json({ ok: true, publishAt }, 200, cors);
+}
+
+// POST /my/reschedule … まだ表示されていない公開の時間を変える { id, delayHours }（今から○時間後にする）
+async function handleMyReschedule(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+  const row = await env.DB.prepare('SELECT is_public, publish_at, hidden FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).first();
+  if (!row || !row.is_public) return json({ error: 'この記録は公開していません' }, 404, cors);
+  const now = Date.now();
+  if (row.publish_at <= now) return json({ error: 'もう表示されているので、時間は変えられません' }, 409, cors);
+  const publishAt = now + publishDelayMs(body.delayHours);
+  await env.DB.prepare('UPDATE entries SET publish_at = ? WHERE id = ? AND uid = ?').bind(publishAt, body.id, me.uid).run();
   return json({ ok: true, publishAt }, 200, cors);
 }
 
@@ -764,7 +869,9 @@ async function deleteAllOf(env, uid) {
 // ===== 誰でも見られるもの =====
 // 「見られる投稿」の条件：公開中・非表示でない・公開時刻を過ぎた・持ち主が利用停止でない
 const VISIBLE = 'e.is_public = 1 AND e.hidden = 0 AND e.publish_at <= ? AND u.banned = 0';
-const PUBLIC_COLUMNS = 'e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo, e.publish_at AS publishAt, u.public_id AS publicId, u.nickname';
+const PUBLIC_COLUMNS = `e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo,
+  e.publish_at AS publishAt, u.public_id AS publicId, u.nickname, e.model_key AS modelKey,
+  json_extract(e.data, '$.kind') AS kind, json_extract(e.data, '$.base') AS base`;
 const publicHeaders = { 'Access-Control-Allow-Origin': '*' };
 
 // GET /feed?before=時刻_番号 … みんなの投稿（新しい順）
@@ -793,6 +900,53 @@ async function handlePublicList(url, env) {
     `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid WHERE u.public_id = ? AND ${VISIBLE} ORDER BY e.publish_at DESC LIMIT 300`,
   ).bind(publicId, Date.now()).all();
   return json({ nickname: user.nickname, entries: results }, 200, { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
+}
+
+// LIKE で使う文字のうち、特別な意味のある % _ \ をただの文字にする
+const likeText = (text) => `%${String(text).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+// GET /search?q=文字 … アカウント（ニックネーム）と、公開された車を探す
+// 見つかるのは、1台以上が表示されている人と、表示されている車だけ（公開していない人は出てこない）
+async function handleSearch(url, env) {
+  const raw = clip(url.searchParams.get('q'), 40);
+  const headers = { ...publicHeaders, 'Cache-Control': 'public, max-age=30' };
+  if (!raw) return json({ users: [], entries: [] }, 200, headers);
+  const now = Date.now();
+  const users = (await env.DB.prepare(
+    `SELECT u.public_id AS publicId, u.nickname, COUNT(e.id) AS count FROM users u JOIN entries e ON e.uid = u.uid
+     WHERE ${VISIBLE} AND (u.nickname LIKE ? ESCAPE '\\' OR u.public_id = ?) GROUP BY u.uid ORDER BY count DESC LIMIT 20`,
+  ).bind(now, likeText(raw), raw.toLowerCase()).all()).results;
+  // 車は、空白で区切った言葉（3つまで）が全部入っているものを探す。「nissan」→「日産」のようにメーカー名はそろえる
+  const words = raw.split(/\s+/).filter(Boolean).slice(0, 3).map((w) => normalizeMaker(w)).filter(Boolean);
+  let entries = [];
+  if (words.length > 0) {
+    entries = (await env.DB.prepare(
+      `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid
+       WHERE ${VISIBLE} AND ${words.map(() => "e.search_text LIKE ? ESCAPE '\\'").join(' AND ')}
+       ORDER BY e.publish_at DESC LIMIT 40`,
+    ).bind(now, ...words.map(likeText)).all()).results;
+  }
+  return json({ users, entries }, 200, headers);
+}
+
+// GET /rarity?keys=見分け用の名前,… … その車種を公開している人数（レア度の元）
+// 人数は「人」で数える（同じ人が同じ車種を何台公開しても1人）
+async function handleRarity(url, env) {
+  const keys = [...new Set(String(url.searchParams.get('keys') || '').split(',')
+    .map((k) => k.trim()).filter((k) => k && k.length <= 120))].slice(0, 60);
+  const now = Date.now();
+  const total = await env.DB.prepare(`SELECT COUNT(DISTINCT e.uid) AS n FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE}`)
+    .bind(now).first('n');
+  const counts = Object.fromEntries(keys.map((k) => [k, 0]));
+  if (keys.length > 0) {
+    const { results } = await env.DB.prepare(
+      `SELECT e.model_key AS k, COUNT(DISTINCT e.uid) AS n FROM entries e JOIN users u ON u.uid = e.uid
+       WHERE ${VISIBLE} AND e.model_key IN (${keys.map(() => '?').join(',')}) GROUP BY e.model_key`,
+    ).bind(now, ...keys).all();
+    results.forEach((r) => { counts[r.k] = r.n; });
+  }
+  return json({ totalUsers: total || 0, minUsers: RARITY_MIN_USERS, counts }, 200,
+    { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
 }
 
 // GET /e/記録ID … 1台分

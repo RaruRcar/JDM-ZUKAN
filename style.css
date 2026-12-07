@@ -497,6 +497,7 @@ button.big-button:disabled {
 }
 
 .publish-form .check input {
+  flex: none; /* 文が長くても、チェック欄がつぶれないようにする */
   margin-top: 3px;
   width: 20px;
   height: 20px;
@@ -1289,3 +1290,242 @@ body.menu-open { overflow: hidden; }
   font-weight: normal;
   font-variant-numeric: tabular-nums;
 }
+
+/* ===== v0.20：検索・レア度・レプリカ・実績・使い方 ===== */
+
+/* メニューの「使い方を見る」（ボタンだが、ほかのリンクと同じ見た目にする） */
+.side-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 20px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+}
+.side-menu-item:active { background: var(--line); }
+
+/* レア度（★5つ）。★だけ明るい金色にして、灰色の☆と区別する */
+.rarity {
+  min-height: 1em;
+  color: #d9b85c;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.rarity:empty { display: none; }
+.rarity-line {
+  margin: 4px 0 8px;
+  color: #d9b85c;
+  font-size: 14px;
+}
+.rarity-line:empty { display: none; }
+.feed-card > .rarity { padding: 0 12px 4px; }
+
+/* レプリカの印 */
+.replica-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid #8a93a0;
+  border-radius: 4px;
+  color: #c9d1d9;
+  font-size: 11px;
+  font-weight: normal;
+  vertical-align: 2px;
+  letter-spacing: 0;
+}
+.replica-box {
+  margin: 8px 0 12px;
+  padding: 12px 14px;
+  border: 1px solid #3a414b;
+  border-radius: 10px;
+  background: var(--panel);
+}
+.replica-box p { margin: 4px 0; }
+.replica-title { font-weight: bold; }
+
+/* 登録フォームの「本物かレプリカか」 */
+.kind-field {
+  margin: 4px 0 0;
+  padding: 10px 12px 4px;
+  border: 1px solid #3a414b;
+  border-radius: 10px;
+}
+.kind-field legend { padding: 0 4px; color: var(--sub); font-size: 14px; }
+.kind-field .check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  margin-bottom: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+.kind-field .check input { flex: none; width: 20px; height: 20px; margin: 0; padding: 0; }
+.kind-field #base-label { margin-top: 6px; }
+.kind-field #base-label[hidden] { display: none; }
+
+/* 詳しいページの「直す」 */
+.link-like {
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+}
+.kind-editor { display: grid; gap: 8px; }
+.kind-editor input[hidden] { display: none; }
+
+/* 公開の時間を変える */
+.reschedule-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.reschedule-row label { display: flex; gap: 6px; align-items: center; color: var(--sub); font-size: 14px; }
+
+/* 検索 */
+.search-form {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.search-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #3a414b;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 16px; /* 16px より小さいと、iPhone で入力時に画面が拡大されてしまう */
+}
+.search-form .small-button { flex: none; min-height: 44px; padding: 0 18px; }
+.feed-head .small-button { flex: none; padding: 8px 16px; } /* 「更新」も文字の幅だけにする */
+.search-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.search-head .hint { margin: 0; }
+.search-head .small-button { flex: none; }
+.search-results .section-title[hidden] { display: none; }
+.user-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.user-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+.user-name { color: var(--text); font-weight: bold; font-size: 16px; padding: 12px 0; }
+.user-count { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* 実績バッジ */
+.achv-list {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.achv {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--sub);
+}
+.achv-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 2px dashed #3a414b; /* まだのものは点線の丸 */
+  border-radius: 50%;
+  font-weight: 800;
+  font-size: 15px;
+}
+.achv-name { margin: 0; font-weight: bold; font-size: 14px; }
+.achv-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.4; }
+.achv.is-earned { color: var(--text); }
+.achv.is-earned .achv-mark {
+  border: 2px solid #d9b85c; /* 達成したものは金色の丸 */
+  background: #2b2617;
+  color: #f1d98a;
+}
+
+/* 使い方（チュートリアル） */
+.tutorial {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.72);
+}
+.tutorial[hidden] { display: none; }
+.tutorial-card {
+  width: 100%;
+  max-width: 380px;
+  padding: 24px 20px 18px;
+  border: 1px solid #3a414b;
+  border-radius: 16px;
+  background: #181c22;
+  text-align: center;
+}
+.tutorial-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 84px;
+  margin-bottom: 8px;
+}
+.tutorial-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: #262c34;
+}
+.tutorial-icon.is-red { background: var(--red); }
+.tutorial-icon svg {
+  width: 40px;
+  height: 40px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.stepper.is-mini { width: 100%; margin: 0; }
+.tutorial-step { margin: 0; color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tutorial-title { margin: 6px 0 8px; font-size: 21px; outline: none; }
+.tutorial-text { margin: 0 0 14px; color: #d6dbe1; font-size: 15px; line-height: 1.7; text-align: left; }
+.tutorial-dots { display: flex; gap: 6px; justify-content: center; margin-bottom: 16px; }
+.tutorial-dots span { width: 7px; height: 7px; border-radius: 50%; background: #3a414b; }
+.tutorial-dots span.is-current { background: var(--text); }
+.tutorial-buttons { display: flex; gap: 8px; }
+.tutorial-buttons .small-button { flex: 1; min-height: 46px; }
+.tutorial-buttons .small-button[hidden] { display: none; }

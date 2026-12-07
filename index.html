@@ -5,12 +5,12 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>車図鑑（試作）</title>
-  <!-- ?v=0.19 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <!-- ?v=0.20 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
   <!-- 見出しの「車図鑑」だけに使う明朝体（Google Fonts）。text= で3文字分だけ読み込むので軽い。読めなくても端末の明朝体で表示される -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&text=%E8%BB%8A%E5%9B%B3%E9%91%91&display=swap">
-  <link rel="stylesheet" href="style.css?v=0.19">
+  <link rel="stylesheet" href="style.css?v=0.20">
 </head>
 <body>
   <header class="app-header">
@@ -31,12 +31,13 @@
       <button id="menu-close" class="menu-close" aria-label="メニューを閉じる">×</button>
     </div>
     <ul class="side-menu-list">
+      <li><button id="menu-tutorial" class="side-menu-item">使い方を見る</button></li>
       <li><a href="terms.html#terms">利用規約</a></li>
       <li><a href="terms.html#privacy">プライバシーポリシー</a></li>
       <li><a href="terms.html#contact">お問い合わせ・削除のご依頼</a></li>
     </ul>
     <!-- 版の番号（スマホで最新版が開けているかの確認用） -->
-    <p class="menu-version">試作版 v0.19</p>
+    <p class="menu-version">試作版 v0.20</p>
   </nav>
 
   <main>
@@ -111,6 +112,8 @@
       <p id="result-empty" class="hint">撮影画面で「AIで判定する」を押すと、ここに候補が表示されます。</p>
       <img id="result-photo" class="result-photo" alt="判定した写真" hidden>
       <p id="result-note" class="hint"></p>
+      <!-- レプリカ・仕様車が多い車のときに出す（写真だけでは本物か決められないので、見分けるポイントを出す） -->
+      <div id="result-replica" class="replica-box" hidden></div>
       <!-- 候補はプログラム（app.js）でここに追加する -->
       <ol id="candidates" class="candidates"></ol>
       <button id="none-match" class="small-button" hidden>どれも違う</button>
@@ -125,7 +128,7 @@
       <!-- 公開図鑑のリンク（1台でも公開すると表示される） -->
       <div id="share-box" class="share-box" hidden>
         <p><strong>あなたの公開図鑑</strong>：<span id="share-name"></span></p>
-        <p class="hint small">公開した車は24時間後に、このページと「みんな」タブに表示されます。</p>
+        <p class="hint small">公開した車は、選んだ時間のあとに、このページと「みんな」タブに表示されます。</p>
         <input id="share-url" class="share-url" readonly>
         <div class="button-row">
           <button id="share-copy" class="small-button">リンクをコピー</button>
@@ -161,6 +164,15 @@
           </select>
         </label>
         <label>年代<input name="years" placeholder="例：1991〜2002"></label>
+        <!-- 本物かレプリカか。レプリカ・仕様車は本物と別の車種として数える（レア度も別） -->
+        <fieldset class="kind-field">
+          <legend>本物かレプリカか</legend>
+          <label class="check"><input type="radio" name="kind" value="real" checked><span>本物（ノーマル・純正）</span></label>
+          <label class="check"><input type="radio" name="kind" value="replica"><span>レプリカ・○○仕様（見た目だけ似せた車）</span></label>
+          <label class="check"><input type="radio" name="kind" value="unknown"><span>わからない</span></label>
+          <label id="base-label" hidden>元の車（ベース車）<input name="base" placeholder="例：スカイラインGT-T"></label>
+          <p id="kind-hint" class="hint small"></p>
+        </fieldset>
         <label>どこで見たか<input name="place" placeholder="例：大黒PA（細かい住所は書かない）"></label>
         <label>メモ<textarea name="memo" rows="3" placeholder="例：社外ホイール、色はイノセントブルー"></textarea></label>
         <!-- 登録ボタンは画面の下に固定（入力欄が多くても、スクロールせずに押せる） -->
@@ -176,6 +188,7 @@
       <button id="group-back" class="small-button back-button">← 図鑑に戻る</button>
       <h2 id="group-title" class="detail-title"></h2>
       <p id="group-sub" class="hint"></p>
+      <p id="group-rarity" class="rarity-line"></p>
       <ul id="group-list" class="zukan-list"></ul>
     </section>
 
@@ -186,6 +199,7 @@
       <p id="detail-photo-missing" class="photo-missing is-large" hidden>写真が読めません。バックアップがあれば、ログインすると自動で戻ります。バックアップがない記録は、削除して登録し直してください。</p>
       <h2 id="detail-title" class="detail-title"></h2>
       <p id="detail-sub" class="hint"></p>
+      <p id="detail-rarity" class="rarity-line"></p>
 
       <!-- AIで作る図鑑データ（性能表・特徴・5角形グラフ）。中身は app.js で作る -->
       <div class="spec-area">
@@ -206,16 +220,21 @@
 
     <!-- 画面6：他の人の公開図鑑（リンク ?u=公開ID で開いたとき） -->
     <section id="screen-public" class="screen">
+      <button id="public-back" class="small-button back-button">← 戻る</button>
       <h2 id="public-title">公開図鑑</h2>
       <p id="public-status" class="hint"></p>
-      <ul id="public-list" class="zukan-list"></ul>
-      <a class="big-button is-secondary link-button" href="./">自分も図鑑を作る</a>
+      <div id="public-list" class="maker-sections"></div>
+      <!-- リンクから開いた人にだけ出す -->
+      <a id="public-start" class="big-button is-secondary link-button" href="./" hidden>自分も図鑑を作る</a>
     </section>
 
     <!-- 画面9：アカウント（ログイン・新規登録・バックアップ・削除）。中身は app.js で作る -->
     <section id="screen-account" class="screen">
       <h2>プロフィール</h2>
       <p id="profile-stats" class="profile-stats"></p>
+      <!-- 実績バッジ（この端末の図鑑から数える） -->
+      <h3 class="section-title">実績 <small id="badge-count" class="count"></small></h3>
+      <ul id="badge-list" class="achv-list"></ul>
       <div id="account-content"></div>
     </section>
 
@@ -232,9 +251,26 @@
         <h2>みんなの投稿</h2>
         <button id="feed-reload" class="small-button">更新</button>
       </div>
-      <p class="hint small">公開から24時間たった投稿が、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。</p>
-      <ul id="feed-list" class="feed-list"></ul>
-      <p id="feed-status" class="hint feed-status"></p>
+      <!-- アカウント（ニックネーム）と、公開された車を探す -->
+      <form id="search-form" class="search-form" role="search">
+        <input id="search-input" type="search" name="q" maxlength="40" placeholder="車名・メーカー・ニックネームで探す" aria-label="検索する言葉" enterkeyhint="search">
+        <button type="submit" class="small-button">探す</button>
+      </form>
+      <div id="search-results" class="search-results" hidden>
+        <div class="search-head">
+          <p id="search-status" class="hint"></p>
+          <button id="search-clear" type="button" class="small-button">× 検索をやめる</button>
+        </div>
+        <h3 class="section-title" id="search-users-title">アカウント</h3>
+        <ul id="search-users" class="user-list"></ul>
+        <h3 class="section-title" id="search-cars-title">車</h3>
+        <ul id="search-cars" class="zukan-list"></ul>
+      </div>
+      <div id="feed-area">
+        <p class="hint small">公開した人が選んだ時間のあとに、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。</p>
+        <ul id="feed-list" class="feed-list"></ul>
+        <p id="feed-status" class="hint feed-status"></p>
+      </div>
     </section>
 
     <!-- 画面8：投稿1件の詳しい画面（みんなの投稿・公開図鑑から開く） -->
@@ -290,14 +326,30 @@
     </button>
   </nav>
 
+  <!-- 使い方の説明（初めて開いたときに1回だけ出す。メニューの「使い方を見る」からも開ける） -->
+  <div id="tutorial" class="tutorial" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" hidden>
+    <div class="tutorial-card">
+      <div id="tutorial-art" class="tutorial-art" aria-hidden="true"></div>
+      <p id="tutorial-step" class="tutorial-step"></p>
+      <h2 id="tutorial-title" class="tutorial-title" tabindex="-1"></h2>
+      <p id="tutorial-text" class="tutorial-text"></p>
+      <div id="tutorial-dots" class="tutorial-dots" aria-hidden="true"></div>
+      <div class="tutorial-buttons">
+        <button id="tutorial-skip" class="small-button">スキップ</button>
+        <button id="tutorial-prev" class="small-button">戻る</button>
+        <button id="tutorial-next" class="small-button is-primary">次へ</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 「図鑑に登録しました」などを2〜3秒だけ出す表示。role="status" で読み上げにも伝わる -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.19"></script>
+  <script src="app.js?v=0.20"></script>
   <!-- ログインの仕組み（Firebase）。type="module" なので app.js のあとに動く -->
-  <script type="module" src="auth.js?v=0.19"></script>
+  <script type="module" src="auth.js?v=0.20"></script>
 </body>
 </html>
