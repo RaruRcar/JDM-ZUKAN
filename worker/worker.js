@@ -464,6 +464,13 @@ const PUBLISH_PER_DAY = 30;                    // 1人が1日に公開できる�
 const REPORT_PER_DAY = 20;                     // 1つの回線から1日に通報できる回数
 const CONTACT_PER_DAY = 5;                     // 1つの回線から1日にお問い合わせできる回数
 const MAX_PHOTO_BYTES = 600 * 1024;            // 保存する写真の大きさの上限（600KB）
+// 写真の合計の上限。これを超えると、新しい写真の保存を止める（Cloudflare では R2 の料金を止められないため、ここで止める）
+//   R2 の無料枠は約10GB → 8GB で止める。R2 をつないでいない（KV だけ）なら、KV の無料枠1GB → 0.8GB で止める
+const PHOTO_LIMIT_R2 = 8 * 1024 * 1024 * 1024;
+const PHOTO_LIMIT_KV = 0.8 * 1024 * 1024 * 1024;
+const PHOTO_ESTIMATE_BYTES = 300 * 1024; // 大きさを記録していなかった前の写真は、1枚300KBと見なして数える
+const PHOTO_TOTAL_KEY = 'photo_bytes_total';
+const PHOTO_PAUSED_MESSAGE = 'いまは写真の保存を休止しています（保存できる量の上限に近づいたため）。この記録はスマホの中に残っています';
 const FEED_PAGE = 20;                          // 「みんな」を1回に読み込む台数
 const HIDE_AFTER_REPORTS = 3;                  // この人数から通報されたら非表示にする
 // この理由の通報は、1人からでもすぐ非表示にする（人の情報を守るため。間違いなら管理者が戻す）
@@ -506,6 +513,33 @@ async function getPhoto(env, entryId) {
   // KV にしかない写真は、見に来たついでに R2 へ写す（次からは R2 から読む）
   if (old && env.PHOTOS) await env.PHOTOS.put(photoKey(entryId), old, PHOTO_META).catch(() => {});
   return old;
+}
+
+// ----- 写真の合計の大きさ（自動ストップ用）-----
+// 毎回すべての記録を足し算すると、データベースの読み出しが多くなるので、合計を counters 表に1つだけ持っておく
+const photoLimit = (env) => (env.PHOTOS ? PHOTO_LIMIT_R2 : PHOTO_LIMIT_KV);
+const PHOTO_SIZE_SQL = `CASE WHEN photo_bytes > 0 THEN photo_bytes ELSE ${PHOTO_ESTIMATE_BYTES} END`;
+const FAR_FUTURE = 32503680000000; // counters 表の「期限」。合計は消えないように、ずっと先にしておく
+
+// 合計を数え直す（初めてのときと、管理ページの「数え直す」）
+async function recountPhotos(env) {
+  const total = await env.DB.prepare(`SELECT COALESCE(SUM(${PHOTO_SIZE_SQL}), 0) AS n FROM entries WHERE has_photo = 1`).first('n');
+  await env.DB.prepare('INSERT INTO counters (key, count, expires) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET count = excluded.count')
+    .bind(PHOTO_TOTAL_KEY, total, FAR_FUTURE).run();
+  return total;
+}
+async function photoTotal(env) {
+  const row = await env.DB.prepare('SELECT count FROM counters WHERE key = ?').bind(PHOTO_TOTAL_KEY).first();
+  return row ? row.count : recountPhotos(env);
+}
+async function addPhotoTotal(env, delta) {
+  if (!delta) return;
+  await photoTotal(env); // まだ合計がなければ、先に数える
+  await env.DB.prepare('UPDATE counters SET count = MAX(0, count + ?) WHERE key = ?').bind(delta, PHOTO_TOTAL_KEY).run();
+}
+// これ以上は1枚も入らないくらい合計が大きいか
+async function photosPaused(env) {
+  return (await photoTotal(env)) + MAX_PHOTO_BYTES > photoLimit(env);
 }
 
 // 消すときは、両方から消す（KV に古い写しが残らないように）
@@ -553,6 +587,7 @@ const ADDED_COLUMNS = [
   "ALTER TABLE entries ADD COLUMN model_key TEXT NOT NULL DEFAULT ''",   // 車種の見分け用の名前（レア度に使う）
   "ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''", // 検索用の文字
   'ALTER TABLE users ADD COLUMN name_hidden INTEGER NOT NULL DEFAULT 0',  // ニックネームを確認中で隠している（v0.22〜）
+  'ALTER TABLE entries ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0', // 写真の大きさ（v0.24〜。0 は記録していない前の写真）
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -748,6 +783,7 @@ async function handleMe(request, env, cors, me) {
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM entries WHERE uid = ?').bind(me.uid).first('n');
   return json({
     publicId: user.public_id, nickname: user.nickname, banned: !!user.banned, nameHidden: !!user.name_hidden,
+    photosPaused: await photosPaused(env), // 写真の保存を休止しているか（アプリに知らせを出すため）
     entryCount: count, maxEntries: MAX_ENTRIES_PER_USER,
   }, 200, cors);
 }
@@ -842,16 +878,21 @@ async function handleMySave(request, env, cors, me) {
   const photo = typeof body.photo === 'string' ? fromBase64(body.photo) : null;
   if (!photo || photo.length === 0 || photo.length > MAX_PHOTO_BYTES) return json({ error: '写真が読めないか、大きすぎます' }, 413, cors);
   if (!(photo[0] === 0xff && photo[1] === 0xd8)) return json({ error: 'JPEGの写真ではありません' }, 415, cors);
+  // 写真の合計が上限を超えるなら、保存しない（1日の回数は使わせない）
+  if ((await photoTotal(env)) + photo.length > photoLimit(env)) {
+    return json({ error: PHOTO_PAUSED_MESSAGE, code: 'storage_full' }, 507, cors);
+  }
   const limit = await countDaily(env, `upload:${me.uid}`, UPLOAD_PER_DAY);
   if (!limit.ok) return json({ error: limit.message }, 429, cors);
 
   const id = randomId(14);
   await putPhoto(env, id, photo);
   await env.DB.prepare(
-    `INSERT INTO entries (id, uid, data, spec, maker, name, model_code, period, years, created_at, updated_at, has_photo, model_key, search_text)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    `INSERT INTO entries (id, uid, data, spec, maker, name, model_code, period, years, created_at, updated_at, has_photo, model_key, search_text, photo_bytes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
   ).bind(id, me.uid, JSON.stringify(data), spec, data.maker, data.name, data.model_code, data.period, data.years, now, now,
-    modelKeyOf(data), searchTextOf(data)).run();
+    modelKeyOf(data), searchTextOf(data), photo.length).run();
+  await addPhotoTotal(env, photo.length);
   return json({ id, updatedAt: now }, 200, cors);
 }
 
@@ -870,9 +911,12 @@ async function handleMyPhoto(request, env, cors, me) {
 async function handleMyDelete(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
   if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+  const size = await env.DB.prepare(`SELECT ${PHOTO_SIZE_SQL} AS n FROM entries WHERE id = ? AND uid = ? AND has_photo = 1`)
+    .bind(body.id, me.uid).first('n');
   const result = await env.DB.prepare('DELETE FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).run();
   if (result.meta.changes) {
     await deletePhoto(env, body.id);
+    await addPhotoTotal(env, -(size || 0));
     await env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(body.id).run();
     await env.DB.prepare('DELETE FROM likes WHERE entry_id = ?').bind(body.id).run();
   }
@@ -1015,6 +1059,9 @@ async function handleDeleteAccount(request, env, cors, me) {
 async function deleteAllOf(env, uid) {
   const { results } = await env.DB.prepare('SELECT id FROM entries WHERE uid = ?').bind(uid).all();
   for (const { id } of results) await deletePhoto(env, id);
+  const size = await env.DB.prepare(`SELECT COALESCE(SUM(${PHOTO_SIZE_SQL}), 0) AS n FROM entries WHERE uid = ? AND has_photo = 1`)
+    .bind(uid).first('n');
+  await addPhotoTotal(env, -size);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM reports WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
     env.DB.prepare('DELETE FROM likes WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
@@ -1261,6 +1308,7 @@ async function handleAdminList(request, env, cors) {
     })),
     userReasonNames: USER_REPORT_REASONS,
     photoStore: env.PHOTOS ? 'R2' : 'KV',
+    storage: { total: await photoTotal(env), limit: photoLimit(env), paused: await photosPaused(env) },
     reports: reports.map((r) => ({
       entryId: r.entry_id, uid: r.uid, maker: r.maker, name: r.name, prefecture: r.prefecture, memo: r.memo,
       hidden: !!r.hidden, nickname: r.nickname, publicId: r.publicId,
@@ -1291,6 +1339,11 @@ async function handleAdminAction(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
   const { action, entryId } = body;
+  // recount-storage … 写真の合計の大きさを数え直す（ずれていそうなとき）
+  if (action === 'recount-storage') {
+    const total = await recountPhotos(env);
+    return json({ ok: true, total, limit: photoLimit(env) }, 200, cors);
+  }
   // migrate-photos … KV にある写真を R2 へ写す（{ after: 前回の最後の番号 } から10枚ずつ）
   if (action === 'migrate-photos') {
     if (!env.PHOTOS) return json({ error: 'R2（PHOTOS）がまだ設定されていません。Worker の設定で R2 をつないでください' }, 400, cors);
@@ -1347,7 +1400,9 @@ async function handleAdminAction(request, env, cors) {
     return json({ ok: true }, 200, cors);
   }
   if (action === 'delete') {
+    const size = await env.DB.prepare(`SELECT ${PHOTO_SIZE_SQL} AS n FROM entries WHERE id = ? AND has_photo = 1`).bind(entryId).first('n');
     await deletePhoto(env, entryId);
+    await addPhotoTotal(env, -(size || 0));
     await env.DB.batch([
       env.DB.prepare('DELETE FROM entries WHERE id = ?').bind(entryId),
       env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(entryId),

@@ -26,6 +26,9 @@
     <!-- 写真の置き場所（KV から R2 への引っ越し）。R2 をつないだあとに1回だけ使う -->
     <h2>写真の置き場所</h2>
     <p id="photo-store" class="hint">読み込むと表示します。</p>
+    <!-- 写真の合計の大きさ。上限を超えると、新しい写真の保存を自動で止める -->
+    <p id="photo-usage"></p>
+    <button id="recount" class="small-button" hidden>合計を数え直す</button>
     <button id="migrate" class="small-button" hidden>前からある写真を R2 に移す</button>
     <p id="migrate-status" class="hint"></p>
 
@@ -78,6 +81,7 @@
         const data = await callAdmin('admin/list', {});
         statusText.textContent = `読み込みました（${new Date().toLocaleString('ja-JP')}）`;
         renderPhotoStore(data.photoStore);
+        renderUsage(data.storage);
         renderReports(data.reports, data.reasonNames);
         renderUserReports(data.userReports || [], data.userReasonNames || {});
         renderContacts(data.contacts);
@@ -156,6 +160,27 @@
         button.hidden = true;
       }
     }
+    // 写真の合計と上限
+    const gb = (bytes) => (bytes / 1024 / 1024 / 1024).toFixed(2);
+    function renderUsage(storage) {
+      const text = document.getElementById('photo-usage');
+      document.getElementById('recount').hidden = !storage;
+      if (!storage) { text.textContent = ''; return; }
+      const percent = Math.round((storage.total / storage.limit) * 100);
+      text.textContent = `写真の合計：約 ${gb(storage.total)} GB ／ 上限 ${gb(storage.limit)} GB（${percent}%）`
+        + (storage.paused ? '　※上限に達したため、新しい写真の保存を休止中です' : '');
+      text.className = storage.paused || percent >= 80 ? 'warn-box' : 'hint';
+    }
+    document.getElementById('recount').addEventListener('click', async () => {
+      try {
+        const data = await callAdmin('admin/action', { action: 'recount-storage' });
+        renderUsage({ total: data.total, limit: data.limit, paused: data.total + 600 * 1024 > data.limit });
+        statusText.textContent = '写真の合計を数え直しました。';
+      } catch (error) {
+        statusText.textContent = `数え直せませんでした：${error.message}`;
+      }
+    });
+
     document.getElementById('migrate').addEventListener('click', async () => {
       const button = document.getElementById('migrate');
       const status = document.getElementById('migrate-status');

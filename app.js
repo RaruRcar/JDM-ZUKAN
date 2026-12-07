@@ -1730,7 +1730,11 @@ async function callMy(path, body, asBlob) {
   });
   if (asBlob && response.ok) return response.blob();
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+  if (!response.ok || !data) {
+    const error = new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    error.code = data?.code || ''; // 例：storage_full（写真の保存を休止中）
+    throw error;
+  }
   return data;
 }
 
@@ -1802,6 +1806,7 @@ async function syncNow() {
     const local = await dbGetAll();
     const localServerIds = new Set(local.map((e) => e.serverId).filter(Boolean));
     let noPhoto = 0; // 写真が読めず、バックアップもないので送れない記録の数
+    let paused = 0;  // 写真の保存を休止中のため、送れなかった新しい記録の数（あとで自動で送る）
 
     for (const entry of local) {
       if (entry.serverId) {
@@ -1832,7 +1837,14 @@ async function syncNow() {
       } else {
         // まだバックアップしていない → 写真ごと送る
         setSyncStatus(`バックアップ中…（${entry.name}）`);
-        const saved = await callMy('my/save', { data: entryData(entry), spec: entry.spec || null, photo: await blobToBase64(entry.photo) });
+        let saved;
+        try {
+          saved = await callMy('my/save', { data: entryData(entry), spec: entry.spec || null, photo: await blobToBase64(entry.photo) });
+        } catch (error) {
+          if (error.code !== 'storage_full') throw error;
+          paused += 1; // スマホの中には残っているので、ほかの記録の同期は続ける
+          continue;
+        }
         entry.serverId = saved.id;
         entry.syncedAt = saved.updatedAt;
         entry.dirty = false;
@@ -1857,10 +1869,12 @@ async function syncNow() {
       });
     }
 
-    const count = (await dbGetAll()).length - noPhoto;
-    setSyncStatus(noPhoto > 0
-      ? `バックアップ済み（${count}台）。写真が読めない${noPhoto}台はバックアップできません（削除して登録し直してください）`
-      : `バックアップ済み（${count}台）`);
+    const count = (await dbGetAll()).length - noPhoto - paused;
+    const notes = [];
+    if (noPhoto > 0) notes.push(`写真が読めない${noPhoto}台はバックアップできません（削除して登録し直してください）`);
+    if (paused > 0) notes.push(`いまは写真の保存を休止しているため、新しい${paused}台はこのスマホの中だけにあります（再開したら自動でバックアップします）`);
+    if (cloud.me) cloud.me.photosPaused = paused > 0 || cloud.me.photosPaused;
+    setSyncStatus(`バックアップ済み（${count}台）${notes.length > 0 ? `。${notes.join('。')}` : ''}`);
     await renderZukan();
     if (detailEntry) {
       const fresh = (await dbGetAll()).find((e) => e.id === detailEntry.id);
@@ -2237,6 +2251,10 @@ function renderLoggedIn(user) {
     return;
   }
   if (me.banned) accountContent.appendChild(makeElement('p', 'hint', 'このアカウントは、利用規約に反したため公開が停止されています。'));
+  if (me.photosPaused) {
+    accountContent.appendChild(makeElement('p', 'warn-box',
+      'いまは、新しい写真のバックアップを休止しています（保存できる量の上限に近づいたため）。図鑑への登録はこれまでどおりでき、記録はこのスマホの中に残ります。再開したら自動でバックアップします。'));
+  }
   if (me.nameHidden) {
     accountContent.appendChild(makeElement('p', 'warn-box',
       'ニックネームが通報されたため、運営者が確認するまで、ほかの人には「（確認中のアカウント）」と表示されます。本名や連絡先が入っていたら、変えてください。'));
@@ -3270,7 +3288,34 @@ const BADGES = [
   { id: 'night', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
   { id: 'pages', mark: '頁', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
   { id: 'publish', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
+  // v0.24 で追加。車名と型式の欄から判断するので、欄が空だと数えられないことがある。レプリカは数えない（レプリカハンター以外）
+  { id: 'heiseiabc', mark: 'ABC', name: '平成ABC', desc: 'マツダ AZ-1・ホンダ ビート・スズキ カプチーノの3台をそろえる', need: 3, have: (s) => s.heiseiABC },
+  { id: 'gen2gtr', mark: 'R', name: '第2世代GT-R', desc: 'GT-R の R32・R33・R34 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.gen2GTR },
+  { id: 'rotarybros', mark: '兄', name: 'ロータリー兄弟', desc: 'RX-7 の FC と FD を両方登録する（車名か型式の欄で判断）', need: 2, have: (s) => s.rotaryBros },
+  { id: 'wrcrivals', mark: 'WRC', name: 'WRCの宿敵', desc: 'ランサーエボリューションとインプレッサWRX を両方登録する', need: 2, have: (s) => s.wrcRivals },
+  { id: 'supragens', mark: 'A', name: 'スープラ新旧', desc: 'スープラの A80 と A90 を両方登録する（型式の欄か「GRスープラ」で判断）', need: 2, have: (s) => s.supraGens },
+  { id: 'era280', mark: '280', name: '280馬力の時代', desc: '1989〜2004年の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.era280 },
+  { id: 'big8', mark: '8', name: '大手8社制覇', desc: 'トヨタ・日産・ホンダ・マツダ・三菱・スバル・スズキ・ダイハツの車を全部登録する（レクサスはトヨタとして数える）', need: 8, have: (s) => s.big8 },
+  { id: 'mitsuoka', mark: '光', name: '光岡を見た', desc: '光岡の車を1台登録する', need: 1, have: (s) => s.mitsuoka },
+  { id: 'replicahunter', mark: '狩', name: 'レプリカハンター', desc: 'レプリカ・仕様車を5台登録する', need: 5, have: (s) => s.replica },
+  { id: 'popular', mark: '♥', name: '人気者', desc: '公開した車に、いいね！が合計10件つく', need: 10, have: (s) => s.likes },
+  { id: 'local', mark: '県', name: 'ご当地', desc: '5つの都道府県で見た車を公開する（都道府県を選んで公開したものだけ）', need: 5, have: (s) => s.prefectures },
+  { id: 'earlybird', mark: '朝', name: '早起き', desc: '朝5時台に1台登録する', need: 1, have: (s) => s.early },
 ];
+
+// 車名と型式をまとめて、書き方の違いをそろえた文字にする（例：「スカイラインGT-R」「BNR32」→「スカイラインgtr bnr32」）
+const carText = (entry) => `${normalizeText(entry.name)} ${normalizeText(entry.model_code)}`;
+const isMaker = (entry, maker) => normalizeMaker(entry.maker) === normalizeMaker(maker);
+const BIG8 = ['トヨタ', '日産', 'ホンダ', 'マツダ', '三菱', 'スバル', 'スズキ', 'ダイハツ'].map(normalizeMaker);
+
+// 「そろえる」実績のために、見つかった種類を数える（同じ種類を何台登録しても1つ）
+function collectKinds(entries, rules) {
+  const found = new Set();
+  entries.filter((e) => e.kind !== 'replica').forEach((entry) => {
+    rules.forEach(([kind, test]) => { if (test(entry, carText(entry))) found.add(kind); });
+  });
+  return found.size;
+}
 
 // ロータリー車：マツダ系の「RX-7」「RX-8」「コスモ」「サバンナ」など、または図鑑ページのエンジン欄に「ロータリー」
 // （レクサスの「RX」を数えないように、名前で見るのはマツダ系だけ）
@@ -3309,6 +3354,29 @@ function badgeStats(entries) {
     night: entries.filter((e) => { const h = new Date(e.createdAt).getHours(); return h >= 22 || h < 4; }).length,
     pages: pages.size,
     published: entries.filter((e) => e.public).length,
+    heiseiABC: collectKinds(entries, [
+      ['A', (e, t) => t.includes('az1')],
+      ['B', (e, t) => isMaker(e, 'ホンダ') && (t.includes('ビート') || t.includes('beat'))],
+      ['C', (e, t) => t.includes('カプチーノ') || t.includes('cappuccino')],
+    ]),
+    gen2GTR: collectKinds(entries, ['r32', 'r33', 'r34'].map((gen) => [gen, (e, t) => isMaker(e, '日産') && t.includes('gtr') && t.includes(gen)])),
+    rotaryBros: collectKinds(entries, ['fc', 'fd'].map((gen) => [gen,
+      (e, t) => MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && t.includes('rx7') && t.includes(gen)])),
+    wrcRivals: collectKinds(entries, [
+      ['evo', (e, t) => isMaker(e, '三菱') && (t.includes('エボ') || t.includes('evo'))],
+      ['wrx', (e, t) => isMaker(e, 'スバル') && (t.includes('wrx') || (t.includes('インプレッサ') && t.includes('sti')))],
+    ]),
+    supraGens: collectKinds(entries, [
+      ['a80', (e, t) => isMaker(e, 'トヨタ') && /スープラ|supra/.test(t) && /a80/.test(t)],
+      ['a90', (e, t) => isMaker(e, 'トヨタ') && /スープラ|supra/.test(t) && /a90|db\d\d|grスープラ|grsupra/.test(t)],
+    ]),
+    era280: entries.filter((e) => year(e) >= 1989 && year(e) <= 2004).length,
+    big8: new Set(entries.map((e) => (isMaker(e, 'レクサス') ? normalizeMaker('トヨタ') : normalizeMaker(e.maker)))
+      .filter((m) => BIG8.includes(m))).size,
+    mitsuoka: entries.filter((e) => isMaker(e, '光岡')).length,
+    likes: entries.reduce((sum, e) => sum + (e.public?.likes || 0), 0),
+    prefectures: new Set(entries.map((e) => e.public?.prefecture).filter(Boolean)).size,
+    early: entries.filter((e) => new Date(e.createdAt).getHours() === 5).length,
   };
 }
 
