@@ -1555,3 +1555,27 @@ body.menu-open { overflow: hidden; }
 .feed-card > .like-button { margin: 0 12px 10px; }
 .like-total { margin: 4px 0 8px; color: var(--sub); font-variant-numeric: tabular-nums; }
 #detail-same:empty { display: none; }
+
+/* ===== v0.22：ブロック・アカウントの通報 ===== */
+.public-actions { margin: 0 0 12px; }
+.public-actions:empty { display: none; }
+.public-actions .button-row .small-button { flex: 1; }
+.public-actions .publish-form { margin-top: 10px; }
+.user-row .small-button { flex: none; padding: 8px 14px; }
+.warn-box {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #6b5a2a;
+  border-radius: 10px;
+  background: #2a2414;
+  color: #f1d98a;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* 規約・管理のページの見出し（三本線のない、ふつうの1行の見出し） */
+.app-header.is-plain {
+  display: block;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+}
+.app-header.is-plain h1 { font-size: 18px; }

@@ -1908,6 +1908,8 @@ window.addEventListener('jdm-auth-changed', async () => {
       setSyncStatus(`サーバーにつながりませんでした：${error.message}`);
     }
   }
+  if (cloud.me) await loadBlocks();
+  else { blockedUsers.clear(); saveBlocks(); } // ブロックはアカウントごとなので、ログアウトしたら外す
   updateHeaderButton();
   updateShareBox();
   renderAccount();
@@ -2114,7 +2116,7 @@ function renderLoggedOut() {
     link.href = 'terms.html';
     link.target = '_blank';
     termsText.appendChild(link);
-    termsText.appendChild(document.createTextNode('に同意します'));
+    termsText.appendChild(document.createTextNode('に同意します。13歳以上で、18歳未満の場合は保護者の同意を得ています'));
     terms.appendChild(termsText);
     form.appendChild(terms);
     const submit = makeElement('button', 'big-button', 'アカウントを作る');
@@ -2125,6 +2127,8 @@ function renderLoggedOut() {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const f = (name) => form.elements.namedItem(name).value;
+      const nickProblem = nicknameProblem(f('nickname'));
+      if (nickProblem) { status.textContent = `${nickProblem}。`; return; }
       if (f('password') !== f('password2')) { status.textContent = '2つのパスワードが同じではありません。'; return; }
       if (!/[A-Za-z]/.test(f('password')) || !/[0-9]/.test(f('password'))) { status.textContent = 'パスワードは英字と数字をまぜてください。'; return; }
       submit.disabled = true;
@@ -2233,6 +2237,10 @@ function renderLoggedIn(user) {
     return;
   }
   if (me.banned) accountContent.appendChild(makeElement('p', 'hint', 'このアカウントは、利用規約に反したため公開が停止されています。'));
+  if (me.nameHidden) {
+    accountContent.appendChild(makeElement('p', 'warn-box',
+      'ニックネームが通報されたため、運営者が確認するまで、ほかの人には「（確認中のアカウント）」と表示されます。本名や連絡先が入っていたら、変えてください。'));
+  }
 
   // ニックネーム
   const nickForm = makeElement('form', 'publish-form');
@@ -2244,6 +2252,8 @@ function renderLoggedIn(user) {
   nickForm.appendChild(nickStatus);
   nickForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    const problem = nicknameProblem(nickForm.elements.namedItem('nickname').value);
+    if (problem) { nickStatus.textContent = `${problem}。`; return; }
     try {
       const data = await callMy('me/nickname', { nickname: nickForm.elements.namedItem('nickname').value });
       me.nickname = data.nickname;
@@ -2273,6 +2283,13 @@ function renderLoggedIn(user) {
   const link = makeElement('a', '', shareUrl(me.publicId));
   link.href = shareUrl(me.publicId);
   accountContent.appendChild(link);
+
+  // ブロックしたアカウント
+  accountContent.appendChild(makeElement('h3', 'section-title', 'ブロックしたアカウント'));
+  const blockList = makeElement('ul', 'user-list');
+  blockList.id = 'block-list';
+  accountContent.appendChild(blockList);
+  renderBlockList();
 
   accountContent.appendChild(logoutButton());
 
@@ -2634,6 +2651,7 @@ async function showPublicZukan(publicId, fromScreen) {
   const status = document.getElementById('public-status');
   const list = document.getElementById('public-list');
   list.innerHTML = '';
+  document.getElementById('public-actions').innerHTML = '';
   title.textContent = '公開図鑑';
   status.textContent = '読み込み中…';
   try {
@@ -2641,6 +2659,11 @@ async function showPublicZukan(publicId, fromScreen) {
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(data?.error || '図鑑が見つかりません');
     title.textContent = `${data.nickname}さんの図鑑`;
+    renderPublicActions(publicId, data.nickname);
+    if (isBlocked(publicId)) {
+      status.textContent = 'ブロックしているアカウントです。図鑑は表示していません。';
+      return;
+    }
     // 同じ車種をまとめて、自分の図鑑と同じようにメーカーごとに並べる
     const map = new Map();
     data.entries.forEach((record) => {
@@ -2750,7 +2773,7 @@ async function toggleLike(id) {
   } catch (error) {
     if (like) likedIds.delete(id); else likedIds.add(id);
     paintAllLikes(id, before);
-    showError(`いいね！できませんでした：${error.message}`);
+    showToast(`いいね！できませんでした：${error.message}`);
   }
 }
 
@@ -2758,6 +2781,8 @@ async function toggleLike(id) {
 async function loadLiked(ids) {
   try {
     const data = await callMy('my/liked', { ids });
+    // 調べた投稿は、サーバーの答えに合わせる（相手にブロックされて外れたいいね！の塗りも消す）
+    ids.forEach((id) => likedIds.delete(id));
     data.liked.forEach((id) => likedIds.add(id));
     ids.forEach((id) => paintAllLikes(id));
   } catch { /* 調べられなくても、数は出ているので続ける */ }
@@ -2776,7 +2801,7 @@ async function renderSameModel(container, key, fromScreen, excludePublicId) {
     const response = await fetch(url);
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) return; // 古いサーバーや通信できないときは、何も出さない
-    users = data.users.filter((user) => user.publicId !== excludePublicId);
+    users = data.users.filter((user) => user.publicId !== excludePublicId && !isBlocked(user.publicId));
   } catch { return; }
   if (container.dataset.for !== key) return; // 待っている間に別の車を開いた
   container.appendChild(makeElement('h3', 'section-title', `同じ車種を公開している人（${users.length}人）`));
@@ -2794,6 +2819,154 @@ async function renderSameModel(container, key, fromScreen, excludePublicId) {
     list.appendChild(li);
   });
   container.appendChild(list);
+}
+
+
+// ===== ブロック =====
+// ブロックすると、その人の投稿・図鑑・検索結果があなたの画面に出なくなり、相手はあなたの投稿にいいね！できなくなる。
+// 相手には知らせない。ブロックの一覧はサーバーにあり（別のスマホでも同じ）、この端末にも写しを置く
+const BLOCKS_KEY = 'jdmzukan.blocks';
+const blockedUsers = new Map(readStore(BLOCKS_KEY, [])); // 公開ID → ニックネーム
+const isBlocked = (publicId) => blockedUsers.has(publicId);
+function saveBlocks() { writeStore(BLOCKS_KEY, [...blockedUsers]); }
+
+async function loadBlocks() {
+  try {
+    const data = await callMy('my/blocks');
+    blockedUsers.clear();
+    data.blocks.forEach((b) => blockedUsers.set(b.publicId, b.nickname));
+    saveBlocks();
+  } catch { /* 読めなくても、前に覚えた一覧で続ける */ }
+}
+
+async function setBlock(publicId, nickname, block) {
+  if (!cloudReady()) {
+    showToast('ブロックするには、ログインしてください（プロフィールから）');
+    return false;
+  }
+  if (block && !window.confirm(`「${nickname}」さんをブロックしますか？\n・この人の投稿や図鑑が、あなたの画面に出なくなります\n・この人は、あなたの投稿にいいね！できなくなります\n・相手には知らされません`)) return false;
+  try {
+    await callMy('my/block', { publicId, block });
+    if (block) {
+      blockedUsers.set(publicId, nickname);
+      document.querySelectorAll(`[data-user="${publicId}"]`).forEach((el) => el.remove()); // 「みんな」から消す
+    } else {
+      blockedUsers.delete(publicId);
+    }
+    saveBlocks();
+    renderBlockList();
+    showToast(block ? `「${nickname}」さんをブロックしました` : `「${nickname}」さんのブロックを解除しました`);
+    return true;
+  } catch (error) {
+    showError(`できませんでした：${error.message}`);
+    return false;
+  }
+}
+
+// プロフィールの「ブロックしたアカウント」
+function renderBlockList() {
+  const list = document.getElementById('block-list');
+  if (!list) return;
+  list.innerHTML = '';
+  if (blockedUsers.size === 0) {
+    list.appendChild(makeElement('li', 'hint', 'ブロックしているアカウントはありません。'));
+    return;
+  }
+  blockedUsers.forEach((nickname, publicId) => {
+    const li = makeElement('li', 'user-row');
+    li.appendChild(makeElement('span', 'user-name', nickname));
+    const undo = makeElement('button', 'small-button', '解除');
+    undo.addEventListener('click', () => setBlock(publicId, nickname, false));
+    li.appendChild(undo);
+    list.appendChild(li);
+  });
+}
+
+// 他の人の図鑑の上に出す「ブロック」「通報」（自分の図鑑のときは出さない）
+const USER_REPORT_REASONS = [
+  ['name', 'ニックネームが不適切（悪口・本名・連絡先など）'],
+  ['harass', '嫌がらせ・つきまとい'],
+  ['impersonate', 'なりすまし'],
+  ['spam', '宣伝・荒らし'],
+  ['other', 'その他'],
+];
+function renderPublicActions(publicId, nickname) {
+  const box = document.getElementById('public-actions');
+  box.innerHTML = '';
+  if (cloud.me && cloud.me.publicId === publicId) return;
+  const row = makeElement('div', 'button-row');
+  const block = makeElement('button', 'small-button', isBlocked(publicId) ? 'ブロックを解除' : 'ブロック');
+  block.addEventListener('click', async () => {
+    const done = await setBlock(publicId, nickname, !isBlocked(publicId));
+    if (done) showPublicZukan(publicId, publicReturnScreen); // 図鑑を出す・隠すを切り替える
+  });
+  const report = makeElement('button', 'small-button danger', 'アカウントを通報');
+  row.append(block, report);
+  box.appendChild(row);
+
+  const form = makeElement('form', 'publish-form');
+  form.hidden = true;
+  form.appendChild(makeElement('p', '', 'アカウントを通報する理由'));
+  USER_REPORT_REASONS.forEach(([value, label], i) => {
+    const option = makeElement('label', 'check');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'reason';
+    radio.value = value;
+    if (i === 0) radio.required = true;
+    option.append(radio, makeElement('span', '', label));
+    form.appendChild(option);
+  });
+  const comment = inputField('くわしく（なくてもよい）', 'text', 'comment', { maxLength: 300 });
+  form.appendChild(comment);
+  form.appendChild(makeElement('p', 'hint small', '「ニックネームが不適切」の通報は、運営者が確認するまで、そのニックネームをすぐ隠します。'));
+  const buttons = makeElement('div', 'button-row');
+  const cancel = makeElement('button', 'small-button', 'やめる');
+  cancel.type = 'button';
+  const submit = makeElement('button', 'small-button is-primary', '通報する');
+  submit.type = 'submit';
+  buttons.append(cancel, submit);
+  form.appendChild(buttons);
+  const status = makeElement('p', 'hint');
+  form.appendChild(status);
+  box.appendChild(form);
+
+  report.addEventListener('click', () => { form.hidden = false; report.hidden = true; });
+  cancel.addEventListener('click', () => { form.hidden = true; report.hidden = false; });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    status.textContent = '送信中…';
+    try {
+      const data = await postJson('report-user', {
+        publicId,
+        reason: form.querySelector('input[name=reason]:checked')?.value,
+        comment: form.elements.namedItem('comment').value,
+      });
+      status.textContent = data.nameHidden
+        ? '通報しました。運営者が確認するまで、このニックネームを隠します。'
+        : '通報しました。運営者が確認します。ご協力ありがとうございます。';
+      if (data.nameHidden) document.getElementById('public-title').textContent = '（確認中のアカウント）さんの図鑑';
+      showToast('通報しました');
+    } catch (error) {
+      status.textContent = `送れませんでした：${error.message}`;
+      submit.disabled = false;
+    }
+  });
+}
+
+// ニックネームとして使えるか（サーバーの worker.js の nicknameProblem と同じ確認。最後はサーバーが決める）
+const NG_NICKNAME_WORDS = ['死ね', '殺す', 'ころす', 'fuck', 'shit', 'セックス', 'ちんこ', 'まんこ',
+  '運営', 'うんえい', '公式', '管理者', '車図鑑'];
+function nicknameProblem(name) {
+  const lower = String(name || '').normalize('NFKC').toLowerCase();
+  const flat = lower.replace(/[\s・._\-]/g, '');
+  if (!flat) return 'ニックネームを入れてください';
+  if ((flat.match(/[0-9]/g) || []).length >= 10) return '電話番号のような長い数字は使えません';
+  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return 'メールアドレスやURLは使えません';
+  const ng = NG_NICKNAME_WORDS.some((word) => flat.includes(word.normalize('NFKC').toLowerCase())) || /^admin|admin$/.test(flat);
+  if (ng) return 'そのニックネームは使えません（悪口や、運営者と間違えやすい言葉は使えません）';
+  return null;
 }
 
 
@@ -2829,6 +3002,8 @@ async function runSearch(text) {
     const data = await response.json().catch(() => null);
     if (serial !== searchSerial) return;
     if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    data.users = data.users.filter((user) => !isBlocked(user.publicId));
+    data.entries = data.entries.filter((record) => !isBlocked(record.publicId));
     data.users.forEach((user) => {
       const li = makeElement('li', 'user-row');
       li.appendChild(userLinkTo(user.publicId, user.nickname, 'screen-feed', 'user-name'));
@@ -3023,7 +3198,7 @@ async function loadFeed(reset) {
     const response = await fetch(url);
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
-    data.items.forEach((item) => feedList.appendChild(makeFeedCard(item)));
+    data.items.filter((item) => !isBlocked(item.publicId)).forEach((item) => feedList.appendChild(makeFeedCard(item)));
     fillRarity(feedList);
     if (cloudReady()) loadLiked(data.items.map((item) => item.id)); // 自分が押したものはハートを塗る
     feed.next = data.next;
@@ -3040,6 +3215,7 @@ async function loadFeed(reset) {
 function makeFeedCard(item) {
   const card = makeElement('li', 'feed-card');
   card.dataset.post = item.id;
+  card.dataset.user = item.publicId; // ブロックしたときに、その人のカードをまとめて消すため
   const head = makeElement('div', 'feed-card-head');
   head.appendChild(userLinkTo(item.publicId, item.nickname, 'screen-feed', 'feed-user'));
   head.appendChild(makeElement('span', 'feed-meta', [item.prefecture, timeAgo(item.publishAt)].filter(Boolean).join('・')));

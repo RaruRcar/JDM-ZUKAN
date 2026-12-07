@@ -252,7 +252,7 @@ export default {
 
     // ログインしなくても使える機能（通報・お問い合わせ・管理者）
     const openRoutes = {
-      '/report': handleReport, '/contact': handleContact,
+      '/report': handleReport, '/report-user': handleReportUser, '/contact': handleContact,
       '/admin/list': handleAdminList, '/admin/photo': handleAdminPhoto, '/admin/action': handleAdminAction,
     };
     if (openRoutes[path]) {
@@ -267,7 +267,7 @@ export default {
       '/me': handleMe, '/me/nickname': handleNickname,
       '/my/list': handleMyList, '/my/save': handleMySave, '/my/photo': handleMyPhoto, '/my/delete': handleMyDelete,
       '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/reschedule': handleMyReschedule,
-      '/my/like': handleMyLike, '/my/liked': handleMyLiked,
+      '/my/like': handleMyLike, '/my/liked': handleMyLiked, '/my/block': handleMyBlock, '/my/blocks': handleMyBlocks,
       '/my/delete-account': handleDeleteAccount,
     };
     if (userRoutes[path]) {
@@ -444,6 +444,20 @@ const DEFAULT_PUBLISH_DELAY_HOURS = 24;          // 選ばなかったときは2
 const RARITY_MIN_USERS = 5;                      // 公開している人がこの人数より少ないうちは、レア度を「集計中」にする
 const KINDS = ['real', 'replica', 'unknown'];   // 本物（ノーマル）／レプリカ・仕様車／わからない
 const LIKE_PER_DAY = 300;                        // 1人が1日に「いいね！」を押せる回数（取り消しも数える）
+const MAX_BLOCKS = 500;                          // 1人がブロックできる人数
+const DEFAULT_NICKNAME = '名無しの車好き';
+const HIDDEN_NICKNAME = '（確認中のアカウント）';  // ニックネームが通報されて、運営者が確認するまでの表示
+// アカウントの通報の理由。name は個人情報のおそれがあるので、1人の通報でニックネームをすぐ隠す
+const USER_REPORT_REASONS = {
+  name: 'ニックネームが不適切（悪口・本名・連絡先など）',
+  harass: '嫌がらせ・つきまとい',
+  impersonate: 'なりすまし',
+  spam: '宣伝・荒らし',
+  other: 'その他',
+};
+// ニックネームに使えない言葉（悪口の一部と、運営者になりすませる言葉）。完全には防げないので、通報と組み合わせる
+const NG_NICKNAME_WORDS = ['死ね', '殺す', 'ころす', 'fuck', 'shit', 'セックス', 'ちんこ', 'まんこ',
+  '運営', 'うんえい', '公式', '管理者', '車図鑑'];
 const MAX_ENTRIES_PER_USER = 300;             // 1人が保存できる最大の台数（無料枠を守るため）
 const UPLOAD_PER_DAY = 100;                    // 1人が1日に保存できる回数
 const PUBLISH_PER_DAY = 30;                    // 1人が1日に公開できる回数
@@ -475,7 +489,7 @@ const photoKey = (entryId) => `img:${entryId}`;
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
      uid TEXT PRIMARY KEY, public_id TEXT UNIQUE NOT NULL, nickname TEXT NOT NULL DEFAULT '',
-     created_at INTEGER NOT NULL, banned INTEGER NOT NULL DEFAULT 0)`,
+     created_at INTEGER NOT NULL, banned INTEGER NOT NULL DEFAULT 0, name_hidden INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS entries (
      id TEXT PRIMARY KEY, uid TEXT NOT NULL, data TEXT NOT NULL, spec TEXT,
      maker TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', model_code TEXT NOT NULL DEFAULT '',
@@ -496,11 +510,20 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS likes (
      entry_id TEXT NOT NULL, uid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (entry_id, uid))`,
   'CREATE INDEX IF NOT EXISTS likes_uid ON likes(uid)',
+  // ブロック（uid の人が blocked_uid の人をブロックした）
+  `CREATE TABLE IF NOT EXISTS blocks (
+     uid TEXT NOT NULL, blocked_uid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, blocked_uid))`,
+  'CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_uid)',
+  // アカウントの通報（投稿の通報 reports と同じ形）
+  `CREATE TABLE IF NOT EXISTS user_reports (
+     public_id TEXT PRIMARY KEY, reasons TEXT NOT NULL, reporters TEXT NOT NULL, comments TEXT NOT NULL,
+     first_at INTEGER NOT NULL, last_at INTEGER NOT NULL)`,
 ];
 // v0.20 で足した列（前からあるデータベースには「列を足す」命令を送る。すでにあればエラーになるので無視する）
 const ADDED_COLUMNS = [
   "ALTER TABLE entries ADD COLUMN model_key TEXT NOT NULL DEFAULT ''",   // 車種の見分け用の名前（レア度に使う）
   "ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''", // 検索用の文字
+  'ALTER TABLE users ADD COLUMN name_hidden INTEGER NOT NULL DEFAULT 0',  // ニックネームを確認中で隠している（v0.22〜）
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -669,25 +692,43 @@ function base64UrlToText(text) {
 
 // ===== 自分のアカウントと図鑑（ログインが必要）=====
 
+// ニックネームとして使えるか確かめる。だめなら理由の文、よければ null（アプリの app.js にも同じ確認がある）
+function nicknameProblem(name) {
+  const lower = String(name || '').normalize('NFKC').toLowerCase();
+  const flat = lower.replace(/[\s・._\-]/g, ''); // 「死 ね」「0 9 0」のように間をあけてもすり抜けないように
+  if (!flat) return 'ニックネームを入れてください';
+  if ((flat.match(/[0-9]/g) || []).length >= 10) return '電話番号のような長い数字は使えません';
+  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return 'メールアドレスやURLは使えません';
+  const ng = NG_NICKNAME_WORDS.some((word) => flat.includes(word.normalize('NFKC').toLowerCase()))
+    || /^admin|admin$/.test(flat); // 「admin」は前後に付くときだけ（「badminton」は使える）
+  if (ng) return 'そのニックネームは使えません（悪口や、運営者と間違えやすい言葉は使えません）';
+  return null;
+}
+
 // POST /me … 自分の情報（なければ作る）。{ nickname } を送ると、初めてのときの名前になる
 async function handleMe(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
   let user = await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(me.uid).first();
   if (!user) {
-    const nickname = clip(body.nickname, 20) || '名無しの車好き';
+    const wanted = clip(body.nickname, 20);
+    const nickname = wanted && !nicknameProblem(wanted) ? wanted : DEFAULT_NICKNAME; // 使えない名前なら仮の名前にする
     user = { uid: me.uid, public_id: randomId(10), nickname, created_at: Date.now(), banned: 0 };
     await env.DB.prepare('INSERT INTO users (uid, public_id, nickname, created_at) VALUES (?, ?, ?, ?)')
       .bind(user.uid, user.public_id, user.nickname, user.created_at).run();
   }
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM entries WHERE uid = ?').bind(me.uid).first('n');
-  return json({ publicId: user.public_id, nickname: user.nickname, banned: !!user.banned, entryCount: count, maxEntries: MAX_ENTRIES_PER_USER }, 200, cors);
+  return json({
+    publicId: user.public_id, nickname: user.nickname, banned: !!user.banned, nameHidden: !!user.name_hidden,
+    entryCount: count, maxEntries: MAX_ENTRIES_PER_USER,
+  }, 200, cors);
 }
 
 // POST /me/nickname … ニックネームを変える
 async function handleNickname(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
   const nickname = clip(body.nickname, 20);
-  if (!nickname) return json({ error: 'ニックネームを入れてください' }, 400, cors);
+  const problem = nicknameProblem(nickname);
+  if (problem) return json({ error: problem }, 400, cors);
   await env.DB.prepare('UPDATE users SET nickname = ? WHERE uid = ?').bind(nickname, me.uid).run();
   return json({ ok: true, nickname }, 200, cors);
 }
@@ -860,6 +901,8 @@ async function handleMyLike(request, env, cors, me) {
     .bind(id, Date.now()).first();
   if (!row) return json({ error: 'この投稿は見られなくなりました' }, 404, cors);
   if (row.uid === me.uid) return json({ error: '自分の投稿にはいいね！できません' }, 400, cors);
+  const blocked = await env.DB.prepare('SELECT 1 AS b FROM blocks WHERE uid = ? AND blocked_uid = ?').bind(row.uid, me.uid).first('b');
+  if (blocked) return json({ error: 'この投稿にはいいね！できません' }, 403, cors);
   const user = await env.DB.prepare('SELECT banned FROM users WHERE uid = ?').bind(me.uid).first();
   if (!user) return json({ error: '先にアカウントの準備が必要です' }, 400, cors);
   if (user.banned) return json({ error: 'このアカウントは利用が停止されています' }, 403, cors);
@@ -885,6 +928,38 @@ async function handleMyLiked(request, env, cors, me) {
   return json({ liked: results.map((r) => r.entry_id) }, 200, cors);
 }
 
+// POST /my/block … ブロックする・やめる { publicId, block: true / false }
+// ブロックすると：相手の投稿があなたの画面に出なくなる（アプリ側で隠す）、相手はあなたの投稿にいいね！できなくなる、
+// 相手がこれまでにあなたの投稿に付けたいいね！は消える。相手に知らせることはしない
+async function handleMyBlock(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  const publicId = String(body.publicId || '');
+  if (!ID_PATTERN.test(publicId)) return json({ error: 'アカウントの番号がおかしいです' }, 400, cors);
+  const target = await env.DB.prepare('SELECT uid FROM users WHERE public_id = ?').bind(publicId).first();
+  if (!target) return json({ error: 'そのアカウントは見つかりません' }, 404, cors);
+  if (target.uid === me.uid) return json({ error: '自分はブロックできません' }, 400, cors);
+  if (body.block === false) {
+    await env.DB.prepare('DELETE FROM blocks WHERE uid = ? AND blocked_uid = ?').bind(me.uid, target.uid).run();
+    return json({ ok: true, blocked: false }, 200, cors);
+  }
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM blocks WHERE uid = ?').bind(me.uid).first('n');
+  if (count >= MAX_BLOCKS) return json({ error: `ブロックできるのは${MAX_BLOCKS}人までです` }, 400, cors);
+  await env.DB.batch([
+    env.DB.prepare('INSERT OR IGNORE INTO blocks (uid, blocked_uid, at) VALUES (?, ?, ?)').bind(me.uid, target.uid, Date.now()),
+    env.DB.prepare('DELETE FROM likes WHERE uid = ? AND entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(target.uid, me.uid),
+  ]);
+  return json({ ok: true, blocked: true }, 200, cors);
+}
+
+// POST /my/blocks … 自分がブロックしている人の一覧
+async function handleMyBlocks(request, env, cors, me) {
+  const { results } = await env.DB.prepare(
+    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, b.at FROM blocks b JOIN users u ON u.uid = b.blocked_uid
+     WHERE b.uid = ? ORDER BY b.at DESC`,
+  ).bind(me.uid).all();
+  return json({ blocks: results }, 200, cors);
+}
+
 // POST /my/unpublish … 公開をやめる { id }
 async function handleMyUnpublish(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
@@ -899,7 +974,11 @@ async function handleMyUnpublish(request, env, cors, me) {
 // Firebase 側のアカウント（メールとパスワード）は、アプリがこのあと消す
 async function handleDeleteAccount(request, env, cors, me) {
   await deleteAllOf(env, me.uid);
-  await env.DB.prepare('DELETE FROM users WHERE uid = ?').bind(me.uid).run();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM blocks WHERE uid = ? OR blocked_uid = ?').bind(me.uid, me.uid),
+    env.DB.prepare('DELETE FROM user_reports WHERE public_id = (SELECT public_id FROM users WHERE uid = ?)').bind(me.uid),
+    env.DB.prepare('DELETE FROM users WHERE uid = ?').bind(me.uid),
+  ]);
   return json({ ok: true }, 200, cors);
 }
 
@@ -918,8 +997,10 @@ async function deleteAllOf(env, uid) {
 // ===== 誰でも見られるもの =====
 // 「見られる投稿」の条件：公開中・非表示でない・公開時刻を過ぎた・持ち主が利用停止でない
 const VISIBLE = 'e.is_public = 1 AND e.hidden = 0 AND e.publish_at <= ? AND u.banned = 0';
+// ニックネームが通報されて確認中なら、ほかの人には「（確認中のアカウント）」と見せる
+const PUBLIC_NICKNAME = `CASE WHEN u.name_hidden = 1 THEN '${HIDDEN_NICKNAME}' ELSE u.nickname END`;
 const PUBLIC_COLUMNS = `e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo,
-  e.publish_at AS publishAt, u.public_id AS publicId, u.nickname, e.model_key AS modelKey,
+  e.publish_at AS publishAt, u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, e.model_key AS modelKey,
   json_extract(e.data, '$.kind') AS kind, json_extract(e.data, '$.base') AS base,
   (SELECT COUNT(*) FROM likes l WHERE l.entry_id = e.id) AS likes`;
 const publicHeaders = { 'Access-Control-Allow-Origin': '*' };
@@ -944,7 +1025,7 @@ async function handleFeed(url, env) {
 async function handlePublicList(url, env) {
   const publicId = url.pathname.split('/')[2] || '';
   if (!ID_PATTERN.test(publicId)) return json({ error: '図鑑が見つかりません' }, 404, publicHeaders);
-  const user = await env.DB.prepare('SELECT nickname, banned FROM users WHERE public_id = ?').bind(publicId).first();
+  const user = await env.DB.prepare(`SELECT ${PUBLIC_NICKNAME} AS nickname, u.banned FROM users u WHERE u.public_id = ?`).bind(publicId).first();
   if (!user || user.banned) return json({ error: '図鑑が見つかりません' }, 404, publicHeaders);
   const { results } = await env.DB.prepare(
     `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid WHERE u.public_id = ? AND ${VISIBLE} ORDER BY e.publish_at DESC LIMIT 300`,
@@ -963,8 +1044,8 @@ async function handleSearch(url, env) {
   if (!raw) return json({ users: [], entries: [] }, 200, headers);
   const now = Date.now();
   const users = (await env.DB.prepare(
-    `SELECT u.public_id AS publicId, u.nickname, COUNT(e.id) AS count FROM users u JOIN entries e ON e.uid = u.uid
-     WHERE ${VISIBLE} AND (u.nickname LIKE ? ESCAPE '\\' OR u.public_id = ?) GROUP BY u.uid ORDER BY count DESC LIMIT 20`,
+    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, COUNT(e.id) AS count FROM users u JOIN entries e ON e.uid = u.uid
+     WHERE ${VISIBLE} AND ((u.name_hidden = 0 AND u.nickname LIKE ? ESCAPE '\\') OR u.public_id = ?) GROUP BY u.uid ORDER BY count DESC LIMIT 20`,
   ).bind(now, likeText(raw), raw.toLowerCase()).all()).results;
   // 車は、空白で区切った言葉（3つまで）が全部入っているものを探す。「nissan」→「日産」のようにメーカー名はそろえる
   const words = raw.split(/\s+/).filter(Boolean).slice(0, 3).map((w) => normalizeMaker(w)).filter(Boolean);
@@ -1005,7 +1086,7 @@ async function handleSameModel(url, env) {
   const headers = { ...publicHeaders, 'Cache-Control': 'public, max-age=60' };
   if (!key || key.length > 120) return json({ users: [] }, 200, headers);
   const { results } = await env.DB.prepare(
-    `SELECT u.public_id AS publicId, u.nickname, COUNT(e.id) AS count, MAX(e.publish_at) AS lastAt, MAX(e.id) AS entryId
+    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, COUNT(e.id) AS count, MAX(e.publish_at) AS lastAt, MAX(e.id) AS entryId
      FROM entries e JOIN users u ON u.uid = e.uid
      WHERE ${VISIBLE} AND e.model_key = ? GROUP BY u.uid ORDER BY lastAt DESC LIMIT 50`,
   ).bind(Date.now(), key).all();
@@ -1070,6 +1151,39 @@ async function handleReport(request, env, cors) {
   return json({ ok: true, hidden: hide || !!entry.hidden }, 200, cors);
 }
 
+// POST /report-user { publicId, reason, comment } … アカウントを通報する（ログイン不要）
+async function handleReportUser(request, env, cors) {
+  const body = await request.json().catch(() => null);
+  if (!body || !USER_REPORT_REASONS[body.reason]) return json({ error: '通報の理由を選んでください' }, 400, cors);
+  const publicId = String(body.publicId || '');
+  const user = ID_PATTERN.test(publicId) && await env.DB.prepare('SELECT uid, name_hidden FROM users WHERE public_id = ?').bind(publicId).first();
+  if (!user) return json({ error: '通報するアカウントが見つかりません' }, 404, cors);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const limit = await countDaily(env, `report:${await hashText(ip)}`, REPORT_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, 429, cors);
+
+  const row = await env.DB.prepare('SELECT * FROM user_reports WHERE public_id = ?').bind(publicId).first();
+  const report = row
+    ? { reasons: JSON.parse(row.reasons), reporters: JSON.parse(row.reporters), comments: JSON.parse(row.comments), first_at: row.first_at }
+    : { reasons: {}, reporters: [], comments: [], first_at: Date.now() };
+  const reporter = await hashText(`report:${ip}`);
+  if (!report.reporters.includes(reporter)) {
+    report.reporters.push(reporter);
+    report.reasons[body.reason] = (report.reasons[body.reason] || 0) + 1;
+  }
+  const comment = clip(body.comment, 300);
+  if (comment && report.comments.length < 20) report.comments.push({ reason: body.reason, text: comment, at: Date.now() });
+  await env.DB.prepare(
+    `INSERT INTO user_reports (public_id, reasons, reporters, comments, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(public_id) DO UPDATE SET reasons = excluded.reasons, reporters = excluded.reporters, comments = excluded.comments, last_at = excluded.last_at`,
+  ).bind(publicId, JSON.stringify(report.reasons), JSON.stringify(report.reporters), JSON.stringify(report.comments), report.first_at, Date.now()).run();
+
+  // ニックネームの通報（本名や連絡先かもしれない）は、運営者が確認するまでニックネームを隠す
+  const hideName = body.reason === 'name';
+  if (hideName && !user.name_hidden) await env.DB.prepare('UPDATE users SET name_hidden = 1 WHERE uid = ?').bind(user.uid).run();
+  return json({ ok: true, nameHidden: hideName || !!user.name_hidden }, 200, cors);
+}
+
 // POST /contact { message, email }（ログインしていれば、誰からか分かるように uid も残す）
 async function handleContact(request, env, cors) {
   const body = await request.json().catch(() => null);
@@ -1107,7 +1221,16 @@ async function handleAdminList(request, env, cors) {
      FROM reports r LEFT JOIN entries e ON e.id = r.entry_id LEFT JOIN users u ON u.uid = e.uid ORDER BY r.last_at DESC LIMIT 100`,
   ).all();
   const { results: contacts } = await env.DB.prepare('SELECT * FROM contacts ORDER BY at DESC LIMIT 100').all();
+  const { results: userReports } = await env.DB.prepare(
+    `SELECT r.*, u.nickname, u.name_hidden, u.banned, u.uid FROM user_reports r LEFT JOIN users u ON u.public_id = r.public_id
+     ORDER BY r.last_at DESC LIMIT 100`,
+  ).all();
   return json({
+    userReports: userReports.map((r) => ({
+      publicId: r.public_id, nickname: r.nickname, nameHidden: !!r.name_hidden, banned: !!r.banned, exists: !!r.uid,
+      reasons: JSON.parse(r.reasons), reporterCount: JSON.parse(r.reporters).length, comments: JSON.parse(r.comments), lastAt: r.last_at,
+    })),
+    userReasonNames: USER_REPORT_REASONS,
     reports: reports.map((r) => ({
       entryId: r.entry_id, uid: r.uid, maker: r.maker, name: r.name, prefecture: r.prefecture, memo: r.memo,
       hidden: !!r.hidden, nickname: r.nickname, publicId: r.publicId,
@@ -1140,6 +1263,30 @@ async function handleAdminAction(request, env, cors) {
   const { action, entryId } = body;
   if (action === 'done') {
     await env.DB.prepare('DELETE FROM contacts WHERE id = ?').bind(String(body.contactId || '')).run();
+    return json({ ok: true }, 200, cors);
+  }
+  // アカウントの通報への対応
+  //   user-restore … 問題なし。ニックネームを元に戻し、通報の記録を消す
+  //   user-rename  … ニックネームを「名無しの車好き」に変えて表示に戻し、通報の記録を消す
+  //   user-ban     … 利用停止にして、公開していた記録を全部非公開にする
+  if (String(action).startsWith('user-')) {
+    const publicId = String(body.publicId || '');
+    if (!ID_PATTERN.test(publicId)) return json({ error: 'アカウントの番号がおかしいです' }, 400, cors);
+    const clear = env.DB.prepare('DELETE FROM user_reports WHERE public_id = ?').bind(publicId);
+    if (action === 'user-restore') {
+      await env.DB.batch([env.DB.prepare('UPDATE users SET name_hidden = 0 WHERE public_id = ?').bind(publicId), clear]);
+    } else if (action === 'user-rename') {
+      await env.DB.batch([env.DB.prepare('UPDATE users SET nickname = ?, name_hidden = 0 WHERE public_id = ?').bind(DEFAULT_NICKNAME, publicId), clear]);
+    } else if (action === 'user-ban') {
+      await env.DB.batch([
+        env.DB.prepare('UPDATE users SET banned = 1 WHERE public_id = ?').bind(publicId),
+        env.DB.prepare(`UPDATE entries SET is_public = 0, publish_at = NULL, prefecture = '', public_memo = ''
+          WHERE uid = (SELECT uid FROM users WHERE public_id = ?)`).bind(publicId),
+        clear,
+      ]);
+    } else {
+      return json({ error: 'その操作はありません' }, 400, cors);
+    }
     return json({ ok: true }, 200, cors);
   }
   if (!ID_PATTERN.test(String(entryId || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);

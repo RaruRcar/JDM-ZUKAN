@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>管理｜車図鑑</title>
-  <link rel="stylesheet" href="style.css?v=0.13">
+  <link rel="stylesheet" href="style.css?v=0.22">
 </head>
 <body>
-  <header class="app-header">
+  <header class="app-header is-plain">
     <h1>車図鑑 <small>管理ページ（運営者用）</small></h1>
   </header>
 
@@ -25,6 +25,9 @@
 
     <h2>通報された投稿 <small id="report-count" class="count"></small></h2>
     <div id="reports"></div>
+
+    <h2>通報されたアカウント <small id="user-report-count" class="count"></small></h2>
+    <div id="user-reports"></div>
 
     <h2>お問い合わせ <small id="contact-count" class="count"></small></h2>
     <div id="contacts"></div>
@@ -69,6 +72,7 @@
         const data = await callAdmin('admin/list', {});
         statusText.textContent = `読み込みました（${new Date().toLocaleString('ja-JP')}）`;
         renderReports(data.reports, data.reasonNames);
+        renderUserReports(data.userReports || [], data.userReasonNames || {});
         renderContacts(data.contacts);
       } catch (error) {
         statusText.textContent = `読み込めませんでした：${error.message}`;
@@ -124,6 +128,50 @@
           add('この人を利用停止', 'ban', 'danger', 'この人の公開を停止し、公開中の投稿を全部非公開にします。よろしいですか？');
         } else {
           add('通報の記録を消す', 'restore', '', 'この通報の記録を消します。よろしいですか？');
+        }
+        card.appendChild(row);
+        box.appendChild(card);
+      });
+    }
+
+    // アカウントの通報（ニックネーム・嫌がらせなど）
+    function renderUserReports(reports, reasonNames) {
+      const box = document.getElementById('user-reports');
+      box.innerHTML = '';
+      document.getElementById('user-report-count').textContent = `${reports.length}件`;
+      if (reports.length === 0) box.appendChild(el('p', 'hint', '通報はありません。'));
+      reports.forEach((r) => {
+        const card = el('div', 'admin-card');
+        card.appendChild(el('h3', '', r.exists ? `ニックネーム：${r.nickname}` : `アカウントはすでにありません（${r.publicId}）`));
+        if (r.exists) {
+          card.appendChild(el('p', 'hint', `公開ID ${r.publicId} ／ ${r.nameHidden ? 'ニックネームを隠し中' : 'ニックネーム表示中'} ／ ${r.banned ? '利用停止中' : '利用中'}`));
+          const open = el('a', '', '公開図鑑を見る');
+          open.href = `./?u=${r.publicId}`;
+          open.target = '_blank';
+          card.appendChild(open);
+        }
+        const reasons = Object.entries(r.reasons || {}).map(([key, count]) => `${reasonNames[key] || key}：${count}人`).join('　');
+        card.appendChild(el('p', '', `通報：${reasons}（合計${r.reporterCount}人）`));
+        (r.comments || []).forEach((c) => card.appendChild(el('p', 'hint small', `「${c.text}」（${reasonNames[c.reason] || c.reason}）`)));
+        const row = el('div', 'button-row');
+        const add = (label, action, cls, question) => {
+          const button = el('button', `small-button ${cls}`, label);
+          button.addEventListener('click', async () => {
+            if (!window.confirm(question)) return;
+            try {
+              await callAdmin('admin/action', { action, publicId: r.publicId });
+              card.remove();
+              statusText.textContent = `「${label}」をしました。`;
+            } catch (error) {
+              statusText.textContent = `できませんでした：${error.message}`;
+            }
+          });
+          row.appendChild(button);
+        };
+        add('問題なし（名前を戻す）', 'user-restore', 'is-primary', 'ニックネームを表示に戻し、通報の記録を消します。よろしいですか？');
+        if (r.exists) {
+          add('名前を「名無しの車好き」に変える', 'user-rename', '', 'ニックネームを「名無しの車好き」に変えて、通報の記録を消します。よろしいですか？');
+          add('この人を利用停止', 'user-ban', 'danger', 'この人の公開を停止し、公開中の投稿を全部非公開にします。よろしいですか？');
         }
         card.appendChild(row);
         box.appendChild(card);

@@ -3,7 +3,7 @@
 // ログイン状態が変わるたびに 'jdm-auth-changed' という合図を出す（app.js がそれを聞いて画面を変える）。
 // パスワードは Google（Firebase）が預かり、このアプリや中継サーバーは見ない。
 
-import { firebaseConfig } from './firebase-config.js?v=0.21';
+import { firebaseConfig } from './firebase-config.js?v=0.22';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0'; // Firebase の部品（版の番号を固定しておく）
 const notify = () => window.dispatchEvent(new CustomEvent('jdm-auth-changed'));
