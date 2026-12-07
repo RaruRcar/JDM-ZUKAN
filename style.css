@@ -1477,6 +1477,24 @@ body.menu-open { overflow: hidden; }
   border-bottom: 1px solid var(--line);
 }
 .achv-cat:first-child { margin-top: 0; }
+/* 名車コレクションのような大きなまとまりの見出し。中のカテゴリは一段小さく、左に線を付けて「中にある」と分かるようにする */
+.achv-group {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 16px 0 0;
+  padding-bottom: 4px;
+  border-bottom: 2px solid #3a414b;
+}
+.achv-group .achv-cat-name { font-size: 17px; }
+.achv-cat.is-sub {
+  margin: 6px 0 0;
+  padding: 0 0 2px 10px;
+  border-bottom: none;
+  border-left: 3px solid #3a414b;
+}
+.achv-cat.is-sub .achv-cat-name { font-size: 14px; color: #c9d1d9; }
 .achv-cat-name { font-weight: bold; font-size: 15px; }
 .achv-cat-count { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
 .achv-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.4; }

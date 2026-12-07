@@ -3280,21 +3280,21 @@ const BADGES = [
   { id: 'hundred', cat: 'count', mark: '100', name: '100台', desc: '100台を登録する', need: 100, have: (s) => s.total },
   { id: 'day10', cat: 'count', mark: '日', name: '1日に10台', desc: '同じ日に10台を登録する', need: 10, have: (s) => s.bestDay },
   { id: 'makers', cat: 'maker', mark: '社', name: '5つのメーカー', desc: '5つのメーカーの車を登録する', need: 5, have: (s) => s.makers },
-  { id: 'rotary', cat: 'classic', mark: '回', name: 'ロータリー3台', desc: 'ロータリーエンジンの車を3台登録する', need: 3, have: (s) => s.rotary },
-  { id: 'gtr', cat: 'classic', mark: 'GT', name: 'GT-R 3台', desc: 'GT-R（レプリカ以外）を3台登録する', need: 3, have: (s) => s.gtr },
-  { id: 'nineties', cat: 'classic', mark: '90', name: '90年代ヒーロー', desc: '1990年代の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.nineties },
+  { id: 'rotary', cat: 'rotary', mark: '回', name: 'ロータリー3台', desc: 'ロータリーエンジンの車を3台登録する', need: 3, have: (s) => s.rotary },
+  { id: 'gtr', cat: 'gtr', mark: 'GT', name: 'GT-R 3台', desc: 'GT-R（レプリカ以外）を3台登録する', need: 3, have: (s) => s.gtr },
+  { id: 'nineties', cat: 'era', mark: '90', name: '90年代ヒーロー', desc: '1990年代の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.nineties },
   { id: 'again', cat: 'count', mark: '再', name: 'また会えた', desc: '同じ車種を5回登録する', need: 5, have: (s) => s.maxSame },
   { id: 'replica', cat: 'replica', mark: '仕', name: 'そっくりさん', desc: 'レプリカ・仕様車を1台登録する', need: 1, have: (s) => s.replica },
   { id: 'night', cat: 'misc', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
-  { id: 'pages', cat: 'misc', mark: '頁', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
+  { id: 'pages', cat: 'pages', mark: '頁', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
   { id: 'publish', cat: 'social', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
   // v0.24 で追加。車名と型式の欄から判断するので、欄が空だと数えられないことがある。レプリカは数えない（レプリカハンター以外）
-  { id: 'heiseiabc', cat: 'classic', mark: 'ABC', name: '平成ABC', desc: 'マツダ AZ-1・ホンダ ビート・スズキ カプチーノの3台をそろえる', need: 3, have: (s) => s.heiseiABC },
-  { id: 'gen2gtr', cat: 'classic', mark: 'R', name: '第2世代GT-R', desc: 'GT-R の R32・R33・R34 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.gen2GTR },
-  { id: 'rotarybros', cat: 'classic', mark: '兄', name: 'ロータリー兄弟', desc: 'RX-7 の FC と FD を両方登録する（車名か型式の欄で判断）', need: 2, have: (s) => s.rotaryBros },
-  { id: 'wrcrivals', cat: 'classic', mark: 'WRC', name: 'WRCの宿敵', desc: 'ランサーエボリューションとインプレッサWRX を両方登録する', need: 2, have: (s) => s.wrcRivals },
-  { id: 'supragens', cat: 'classic', mark: 'A', name: 'スープラ新旧', desc: 'スープラの A80 と A90 を両方登録する（型式の欄か「GRスープラ」で判断）', need: 2, have: (s) => s.supraGens },
-  { id: 'era280', cat: 'classic', mark: '280', name: '280馬力の時代', desc: '1989〜2004年の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.era280 },
+  { id: 'heiseiabc', cat: 'series', mark: 'ABC', name: '平成ABC', desc: 'マツダ AZ-1・ホンダ ビート・スズキ カプチーノの3台をそろえる', need: 3, have: (s) => s.heiseiABC },
+  { id: 'gen2gtr', cat: 'gtr', mark: 'R', name: '第2世代GT-R', desc: 'GT-R の R32・R33・R34 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.gen2GTR },
+  { id: 'rotarybros', cat: 'rotary', mark: '兄', name: 'ロータリー兄弟', desc: 'RX-7 の FC と FD を両方登録する（車名か型式の欄で判断）', need: 2, have: (s) => s.rotaryBros },
+  { id: 'wrcrivals', cat: 'series', mark: 'WRC', name: 'WRCの宿敵', desc: 'ランサーエボリューションとインプレッサWRX を両方登録する', need: 2, have: (s) => s.wrcRivals },
+  { id: 'supragens', cat: 'series', mark: 'A', name: 'スープラ新旧', desc: 'スープラの A80 と A90 を両方登録する（型式の欄か「GRスープラ」で判断）', need: 2, have: (s) => s.supraGens },
+  { id: 'era280', cat: 'era', mark: '280', name: '280馬力の時代', desc: '1989〜2004年の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.era280 },
   { id: 'big8', cat: 'maker', mark: '8', name: '大手8社制覇', desc: 'トヨタ・日産・ホンダ・マツダ・三菱・スバル・スズキ・ダイハツの車を全部登録する（レクサスはトヨタとして数える）', need: 8, have: (s) => s.big8 },
   { id: 'mitsuoka', cat: 'maker', mark: '光', name: '光岡を見た', desc: '光岡の車を1台登録する', need: 1, have: (s) => s.mitsuoka },
   { id: 'replicahunter', cat: 'replica', mark: '狩', name: 'レプリカハンター', desc: 'レプリカ・仕様車を5台登録する', need: 5, have: (s) => s.replica },
@@ -3303,6 +3303,22 @@ const BADGES = [
   { id: 'popular50', cat: 'social', mark: '♥♥', name: '大人気', desc: '公開した車に、いいね！が合計50件つく', need: 50, have: (s) => s.likes },
   { id: 'popular100', cat: 'social', mark: '♥♥♥', name: 'スーパースター', desc: '公開した車に、いいね！が合計100件つく', need: 100, have: (s) => s.likes },
   { id: 'local', cat: 'social', mark: '県', name: 'ご当地', desc: '5つの都道府県で見た車を公開する（都道府県を選んで公開したものだけ）', need: 5, have: (s) => s.prefectures },
+  // v0.27 で追加：名車コレクションの細分化と、図鑑ページの段階
+  { id: 'rx7all', cat: 'rotary', mark: '7', name: 'RX-7 三世代', desc: 'RX-7 の SA・FC・FD をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.rx7All },
+  { id: 'rx8', cat: 'rotary', mark: '八', name: '最後のロータリー', desc: 'RX-8 を登録する', need: 1, have: (s) => s.rx8 },
+  { id: 'cosmo', cat: 'rotary', mark: '宙', name: 'はじまりのロータリー', desc: 'コスモスポーツを登録する', need: 1, have: (s) => s.cosmo },
+  { id: 'hakoken', cat: 'gtr', mark: '箱', name: 'ハコスカとケンメリ', desc: '初代（ハコスカ）と2代目（ケンメリ）の GT-R を両方登録する', need: 2, have: (s) => s.hakoKen },
+  { id: 'r35', cat: 'gtr', mark: '35', name: 'NISSAN GT-R', desc: 'R35 GT-R を登録する（型式の欄か、2007年以降の「GT-R」で判断）', need: 1, have: (s) => s.r35 },
+  { id: 'gtrall', cat: 'gtr', mark: '全', name: 'GT-R 全世代', desc: 'ハコスカ・ケンメリ・R32・R33・R34・R35 の6世代をそろえる', need: 6, have: (s) => s.gtrAll },
+  { id: 'showa', cat: 'era', mark: '昭', name: '昭和の名車', desc: '1988年までに出た車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.showa },
+  { id: 'oldtimer', cat: 'era', mark: '旧', name: '旧車ハンター', desc: '1979年までに出た車を5台登録する（年代の欄から数える）', need: 5, have: (s) => s.oldtimer },
+  { id: 'reiwa', cat: 'era', mark: '令', name: '令和の新車', desc: '2019年以降に出た車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.reiwa },
+  { id: 'hachiroku', cat: 'series', mark: '86', name: 'ハチロク兄弟', desc: 'AE86 のレビンとトレノを両方登録する', need: 2, have: (s) => s.hachiroku },
+  { id: 'silvia', cat: 'series', mark: 'S', name: 'シルビア三代', desc: 'シルビアの S13・S14・S15 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.silvia },
+  { id: 'roadster', cat: 'series', mark: 'MX', name: 'ロードスター全世代', desc: 'ロードスターの NA・NB・NC・ND をそろえる（車名か型式の欄で判断）', need: 4, have: (s) => s.roadster },
+  { id: 'nsx', cat: 'series', mark: 'NSX', name: 'NSX 新旧', desc: '初代（NA1・NA2）と2代目（NC1）の NSX を両方登録する', need: 2, have: (s) => s.nsx },
+  { id: 'pages50', cat: 'pages', mark: '頁頁', name: '図鑑ページ50枚', desc: '50車種の図鑑ページを作る', need: 50, have: (s) => s.pages },
+  { id: 'pages100', cat: 'pages', mark: '頁頁頁', name: '図鑑ページ100枚', desc: '100車種の図鑑ページを作る', need: 100, have: (s) => s.pages },
   { id: 'earlybird', cat: 'misc', mark: '朝', name: '早起き', desc: '朝5時台に1台登録する', need: 1, have: (s) => s.early },
 ];
 
@@ -3310,6 +3326,26 @@ const BADGES = [
 const carText = (entry) => `${normalizeText(entry.name)} ${normalizeText(entry.model_code)}`;
 const isMaker = (entry, maker) => normalizeMaker(entry.maker) === normalizeMaker(maker);
 const BIG8 = ['トヨタ', '日産', 'ホンダ', 'マツダ', '三菱', 'スバル', 'スズキ', 'ダイハツ'].map(normalizeMaker);
+
+// GT-R の6世代の見分け方（車名か型式の欄）。ハコスカ・ケンメリは「GT-R」と書いてあるものだけ（GT や GT-X は数えない）
+const GTR_GENS = [
+  ['hako', (e, t) => t.includes('gtr') && /kpgc10(?!\d)|pgc10(?!\d)|ハコスカ/.test(t)],
+  ['kenmeri', (e, t) => t.includes('gtr') && /kpgc110|ケンメリ/.test(t)],
+  ['r32', (e, t) => t.includes('gtr') && t.includes('r32')],
+  ['r33', (e, t) => t.includes('gtr') && t.includes('r33')],
+  ['r34', (e, t) => t.includes('gtr') && t.includes('r34')],
+  ['r35', (e, t) => t.includes('gtr') && (t.includes('r35') || (!t.includes('スカイライン') && firstYear(e) >= 2007))],
+];
+
+// ロードスターの世代（NA・NB・NC・ND）。型式（例：NA6CE、NB8C、NCEC、ND5RC）か、「ロードスター NA」のような書き方で判断
+function roadsterGen(t) {
+  if (/na[68]/.test(t)) return 'a';
+  if (/nb[68]/.test(t)) return 'b';
+  if (/ncec/.test(t)) return 'c';
+  if (/nd5|nde/.test(t)) return 'd';
+  const word = t.match(/(?:^|[^a-z])n([abcd])(?:[^a-z]|$)/); // 「ロードスター(nd)」「ロードスター nd」
+  return word ? word[1] : null;
+}
 
 // 「そろえる」実績のために、見つかった種類を数える（同じ種類を何台登録しても1つ）
 function collectKinds(entries, rules) {
@@ -3321,11 +3357,16 @@ function collectKinds(entries, rules) {
 }
 
 // 実績のカテゴリ（プロフィールでは、この順に見出しを付けて並べる）
+// 3つ目は大きなまとまり（名車コレクション）。同じまとまりのカテゴリは、まとまりの見出しの下に並べる
 const BADGE_CATEGORIES = [
   ['count', '登録の数'],
-  ['classic', '名車コレクション'],
+  ['rotary', 'ロータリー', '名車コレクション'],
+  ['gtr', 'GT-R', '名車コレクション'],
+  ['era', '時代', '名車コレクション'],
+  ['series', 'シリーズとライバル', '名車コレクション'],
   ['maker', 'メーカー'],
   ['replica', 'レプリカ'],
+  ['pages', '図鑑ページ'],
   ['social', 'みんなと'],
   ['misc', 'いろいろ'],
 ];
@@ -3384,6 +3425,28 @@ function badgeStats(entries) {
       ['a90', (e, t) => isMaker(e, 'トヨタ') && /スープラ|supra/.test(t) && /a90|db\d\d|grスープラ|grsupra/.test(t)],
     ]),
     era280: entries.filter((e) => year(e) >= 1989 && year(e) <= 2004).length,
+    showa: entries.filter((e) => year(e) && year(e) <= 1988).length,
+    oldtimer: entries.filter((e) => year(e) && year(e) <= 1979).length,
+    reiwa: entries.filter((e) => year(e) >= 2019).length,
+    rx7All: collectKinds(entries, [['sa', /sa22/], ['fc', /fc/], ['fd', /fd/]].map(([gen, re]) => [gen,
+      (e, t) => MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && t.includes('rx7') && re.test(t)])),
+    rx8: entries.filter((e) => e.kind !== 'replica' && MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && carText(e).includes('rx8')).length,
+    cosmo: entries.filter((e) => e.kind !== 'replica' && MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && /コスモスポーツ|l10[ab]/.test(carText(e))).length,
+    hakoKen: collectKinds(entries, GTR_GENS.slice(0, 2).map(([gen, test]) => [gen, (e, t) => isMaker(e, '日産') && test(e, t)])),
+    r35: collectKinds(entries, GTR_GENS.slice(5).map(([gen, test]) => [gen, (e, t) => isMaker(e, '日産') && test(e, t)])),
+    gtrAll: collectKinds(entries, GTR_GENS.map(([gen, test]) => [gen, (e, t) => isMaker(e, '日産') && test(e, t)])),
+    hachiroku: collectKinds(entries, [
+      ['levin', (e, t) => isMaker(e, 'トヨタ') && t.includes('ae86') && /レビン|levin/.test(t)],
+      ['trueno', (e, t) => isMaker(e, 'トヨタ') && t.includes('ae86') && /トレノ|trueno/.test(t)],
+    ]),
+    silvia: collectKinds(entries, ['s13', 's14', 's15'].map((gen) => [gen,
+      (e, t) => isMaker(e, '日産') && /シルビア|silvia/.test(t) && t.includes(gen)])),
+    roadster: collectKinds(entries, ['a', 'b', 'c', 'd'].map((gen) => [gen,
+      (e, t) => MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && /ロードスター|mx5|miata/.test(t) && roadsterGen(t) === gen])),
+    nsx: collectKinds(entries, [
+      ['first', (e, t) => isMaker(e, 'ホンダ') && t.includes('nsx') && /na[12]/.test(t)],
+      ['second', (e, t) => isMaker(e, 'ホンダ') && t.includes('nsx') && /nc1/.test(t)],
+    ]),
     big8: new Set(entries.map((e) => (isMaker(e, 'レクサス') ? normalizeMaker('トヨタ') : normalizeMaker(e.maker)))
       .filter((m) => BIG8.includes(m))).size,
     mitsuoka: entries.filter((e) => isMaker(e, '光岡')).length,
@@ -3420,19 +3483,27 @@ function checkBadges(entries) {
 function renderBadges(stats, earned) {
   const list = document.getElementById('badge-list');
   list.innerHTML = '';
-  let count = 0;
-  BADGE_CATEGORIES.forEach(([cat, title]) => {
+  const doneOf = (badges) => badges.filter((badge) => earned[badge.id]).length;
+  let lastGroup = null;
+  BADGE_CATEGORIES.forEach(([cat, title, group]) => {
+    // 大きなまとまり（名車コレクション）が始まるところに、まとまりの見出しを出す
+    if (group && group !== lastGroup) {
+      const inGroup = BADGES.filter((badge) => BADGE_CATEGORIES.some(([c, , g]) => g === group && c === badge.cat));
+      const head = makeElement('li', 'achv-group');
+      head.appendChild(makeElement('span', 'achv-cat-name', group));
+      head.appendChild(makeElement('span', 'achv-cat-count', `${doneOf(inGroup)}／${inGroup.length}`));
+      list.appendChild(head);
+    }
+    lastGroup = group || null;
     const badges = BADGES.filter((badge) => badge.cat === cat);
-    const done = badges.filter((badge) => earned[badge.id]).length;
-    count += done;
-    // カテゴリの見出し（「名車コレクション　4／9」）
-    const head = makeElement('li', 'achv-cat');
+    // カテゴリの見出し（「ロータリー　2／5」）。まとまりの中のカテゴリは、一段小さい見出しにする
+    const head = makeElement('li', group ? 'achv-cat is-sub' : 'achv-cat');
     head.appendChild(makeElement('span', 'achv-cat-name', title));
-    head.appendChild(makeElement('span', 'achv-cat-count', `${done}／${badges.length}`));
+    head.appendChild(makeElement('span', 'achv-cat-count', `${doneOf(badges)}／${badges.length}`));
     list.appendChild(head);
     badges.forEach((badge) => list.appendChild(makeBadge(badge, stats, Boolean(earned[badge.id]))));
   });
-  document.getElementById('badge-count').textContent = `${count}／${BADGES.length}`;
+  document.getElementById('badge-count').textContent = `${doneOf(BADGES)}／${BADGES.length}`;
 }
 
 function makeBadge(badge, stats, done) {
