@@ -485,6 +485,35 @@ const ID_PATTERN = /^[a-z0-9]{6,24}$/;
 const clip = (value, max) => String(value ?? '').trim().slice(0, max);
 const photoKey = (entryId) => `img:${entryId}`;
 
+// ----- 写真の置き場所 -----
+// v0.23 から、写真は R2（PHOTOS）に置く。R2 がまだ設定されていなければ、今までどおり KV（PUBLIC）に置く。
+// 前に KV に置いた写真は、表示されたときに R2 へ写す（管理ページの「写真を R2 に移す」でまとめて移すこともできる）。
+// R2 の入れ物は「公開しない」設定のまま使う。写真は、このプログラムが「見てよい投稿か」を確かめてから返す。
+const PHOTO_META = { httpMetadata: { contentType: 'image/jpeg' } };
+const PHOTO_MIGRATE_BATCH = 10; // 管理ページで1回に移す枚数（1回の呼び出しで使える回数の上限に余裕をもたせる）
+
+async function putPhoto(env, entryId, bytes) {
+  if (env.PHOTOS) await env.PHOTOS.put(photoKey(entryId), bytes, PHOTO_META);
+  else await env.PUBLIC.put(photoKey(entryId), bytes);
+}
+
+async function getPhoto(env, entryId) {
+  if (env.PHOTOS) {
+    const object = await env.PHOTOS.get(photoKey(entryId));
+    if (object) return object.arrayBuffer();
+  }
+  const old = await env.PUBLIC.get(photoKey(entryId), 'arrayBuffer');
+  // KV にしかない写真は、見に来たついでに R2 へ写す（次からは R2 から読む）
+  if (old && env.PHOTOS) await env.PHOTOS.put(photoKey(entryId), old, PHOTO_META).catch(() => {});
+  return old;
+}
+
+// 消すときは、両方から消す（KV に古い写しが残らないように）
+async function deletePhoto(env, entryId) {
+  if (env.PHOTOS) await env.PHOTOS.delete(photoKey(entryId));
+  await env.PUBLIC.delete(photoKey(entryId));
+}
+
 // ----- データベースの表（なければ自動で作る）-----
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -817,7 +846,7 @@ async function handleMySave(request, env, cors, me) {
   if (!limit.ok) return json({ error: limit.message }, 429, cors);
 
   const id = randomId(14);
-  await env.PUBLIC.put(photoKey(id), photo);
+  await putPhoto(env, id, photo);
   await env.DB.prepare(
     `INSERT INTO entries (id, uid, data, spec, maker, name, model_code, period, years, created_at, updated_at, has_photo, model_key, search_text)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
@@ -832,7 +861,7 @@ async function handleMyPhoto(request, env, cors, me) {
   const owned = ID_PATTERN.test(String(body.id || ''))
     && await env.DB.prepare('SELECT 1 AS ok FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).first('ok');
   if (!owned) return json({ error: '写真が見つかりません' }, 404, cors);
-  const photo = await env.PUBLIC.get(photoKey(body.id), 'arrayBuffer');
+  const photo = await getPhoto(env, body.id);
   if (!photo) return json({ error: '写真が見つかりません' }, 404, cors);
   return new Response(photo, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
 }
@@ -843,7 +872,7 @@ async function handleMyDelete(request, env, cors, me) {
   if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
   const result = await env.DB.prepare('DELETE FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).run();
   if (result.meta.changes) {
-    await env.PUBLIC.delete(photoKey(body.id));
+    await deletePhoto(env, body.id);
     await env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(body.id).run();
     await env.DB.prepare('DELETE FROM likes WHERE entry_id = ?').bind(body.id).run();
   }
@@ -985,7 +1014,7 @@ async function handleDeleteAccount(request, env, cors, me) {
 // その人の図鑑（写真・記録・通報）を全部消す
 async function deleteAllOf(env, uid) {
   const { results } = await env.DB.prepare('SELECT id FROM entries WHERE uid = ?').bind(uid).all();
-  for (const { id } of results) await env.PUBLIC.delete(photoKey(id));
+  for (const { id } of results) await deletePhoto(env, id);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM reports WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
     env.DB.prepare('DELETE FROM likes WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
@@ -1105,7 +1134,7 @@ async function handlePublicPhoto(url, env) {
   const id = url.pathname.split('/')[2];
   const notFound = new Response('Not found', { status: 404, headers: publicHeaders });
   if (!(await loadVisible(env, id))) return notFound;
-  const photo = await env.PUBLIC.get(photoKey(id), 'arrayBuffer');
+  const photo = await getPhoto(env, id);
   if (!photo) return notFound;
   return new Response(photo, { headers: { ...publicHeaders, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=3600' } });
 }
@@ -1231,6 +1260,7 @@ async function handleAdminList(request, env, cors) {
       reasons: JSON.parse(r.reasons), reporterCount: JSON.parse(r.reporters).length, comments: JSON.parse(r.comments), lastAt: r.last_at,
     })),
     userReasonNames: USER_REPORT_REASONS,
+    photoStore: env.PHOTOS ? 'R2' : 'KV',
     reports: reports.map((r) => ({
       entryId: r.entry_id, uid: r.uid, maker: r.maker, name: r.name, prefecture: r.prefecture, memo: r.memo,
       hidden: !!r.hidden, nickname: r.nickname, publicId: r.publicId,
@@ -1247,7 +1277,7 @@ async function handleAdminPhoto(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
   if (!ID_PATTERN.test(String(body.entryId || ''))) return json({ error: '番号がおかしいです' }, 400, cors);
-  const photo = await env.PUBLIC.get(photoKey(body.entryId), 'arrayBuffer');
+  const photo = await getPhoto(env, body.entryId);
   if (!photo) return json({ error: '写真がありません' }, 404, cors);
   return new Response(photo, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
 }
@@ -1261,6 +1291,25 @@ async function handleAdminAction(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
   const { action, entryId } = body;
+  // migrate-photos … KV にある写真を R2 へ写す（{ after: 前回の最後の番号 } から10枚ずつ）
+  if (action === 'migrate-photos') {
+    if (!env.PHOTOS) return json({ error: 'R2（PHOTOS）がまだ設定されていません。Worker の設定で R2 をつないでください' }, 400, cors);
+    const after = String(body.after || '');
+    const { results } = await env.DB.prepare('SELECT id FROM entries WHERE has_photo = 1 AND id > ? ORDER BY id LIMIT ?')
+      .bind(after, PHOTO_MIGRATE_BATCH).all();
+    let moved = 0; let already = 0; let missing = 0;
+    for (const { id } of results) {
+      if (await env.PHOTOS.head(photoKey(id))) { already += 1; continue; }
+      const old = await env.PUBLIC.get(photoKey(id), 'arrayBuffer');
+      if (!old) { missing += 1; continue; }
+      await env.PHOTOS.put(photoKey(id), old, PHOTO_META);
+      moved += 1;
+    }
+    const last = results.length > 0 ? results[results.length - 1].id : after;
+    const total = await env.DB.prepare('SELECT COUNT(*) AS n FROM entries WHERE has_photo = 1').first('n');
+    const done = await env.DB.prepare('SELECT COUNT(*) AS n FROM entries WHERE has_photo = 1 AND id <= ?').bind(last).first('n');
+    return json({ moved, already, missing, next: results.length === PHOTO_MIGRATE_BATCH ? last : null, done, total }, 200, cors);
+  }
   if (action === 'done') {
     await env.DB.prepare('DELETE FROM contacts WHERE id = ?').bind(String(body.contactId || '')).run();
     return json({ ok: true }, 200, cors);
@@ -1298,7 +1347,7 @@ async function handleAdminAction(request, env, cors) {
     return json({ ok: true }, 200, cors);
   }
   if (action === 'delete') {
-    await env.PUBLIC.delete(photoKey(entryId));
+    await deletePhoto(env, entryId);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM entries WHERE id = ?').bind(entryId),
       env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(entryId),

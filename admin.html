@@ -23,6 +23,12 @@
     </form>
     <p id="status" class="hint"></p>
 
+    <!-- 写真の置き場所（KV から R2 への引っ越し）。R2 をつないだあとに1回だけ使う -->
+    <h2>写真の置き場所</h2>
+    <p id="photo-store" class="hint">読み込むと表示します。</p>
+    <button id="migrate" class="small-button" hidden>前からある写真を R2 に移す</button>
+    <p id="migrate-status" class="hint"></p>
+
     <h2>通報された投稿 <small id="report-count" class="count"></small></h2>
     <div id="reports"></div>
 
@@ -71,6 +77,7 @@
       try {
         const data = await callAdmin('admin/list', {});
         statusText.textContent = `読み込みました（${new Date().toLocaleString('ja-JP')}）`;
+        renderPhotoStore(data.photoStore);
         renderReports(data.reports, data.reasonNames);
         renderUserReports(data.userReports || [], data.userReasonNames || {});
         renderContacts(data.contacts);
@@ -133,6 +140,46 @@
         box.appendChild(card);
       });
     }
+
+    // 写真の置き場所と、KV → R2 の引っ越し
+    function renderPhotoStore(store) {
+      const text = document.getElementById('photo-store');
+      const button = document.getElementById('migrate');
+      if (store === 'R2') {
+        text.textContent = '新しい写真は R2 に保存しています。前からある写真は、表示されたときに自動で R2 に写ります。下のボタンで、まとめて移すこともできます。';
+        button.hidden = false;
+      } else if (store === 'KV') {
+        text.textContent = '写真は KV に保存しています（R2 がまだつながっていません）。';
+        button.hidden = true;
+      } else {
+        text.textContent = '置き場所が分かりません（サーバーが古い版かもしれません）。';
+        button.hidden = true;
+      }
+    }
+    document.getElementById('migrate').addEventListener('click', async () => {
+      const button = document.getElementById('migrate');
+      const status = document.getElementById('migrate-status');
+      if (!window.confirm('前からある写真を、KV から R2 に写します（KV の写真は消しません）。よろしいですか？')) return;
+      button.disabled = true;
+      status.textContent = '移しています…';
+      let after = '';
+      let moved = 0; let already = 0; let missing = 0;
+      try {
+        // 10枚ずつ、終わるまでくり返す
+        for (;;) {
+          const data = await callAdmin('admin/action', { action: 'migrate-photos', after });
+          moved += data.moved; already += data.already; missing += data.missing;
+          status.textContent = `移しています… ${data.done} / ${data.total} 枚（移した ${moved}・もう R2 にあった ${already}・見つからない ${missing}）`;
+          if (!data.next) break;
+          after = data.next;
+        }
+        status.textContent = `終わりました。移した ${moved} 枚・もう R2 にあった ${already} 枚・見つからない ${missing} 枚。`;
+      } catch (error) {
+        status.textContent = `途中で止まりました：${error.message}（もう一度押すと、続きから移します）`;
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     // アカウントの通報（ニックネーム・嫌がらせなど）
     function renderUserReports(reports, reasonNames) {
