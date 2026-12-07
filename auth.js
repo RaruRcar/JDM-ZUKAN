@@ -3,7 +3,7 @@
 // ログイン状態が変わるたびに 'jdm-auth-changed' という合図を出す（app.js がそれを聞いて画面を変える）。
 // パスワードは Google（Firebase）が預かり、このアプリや中継サーバーは見ない。
 
-import { firebaseConfig } from './firebase-config.js?v=0.27';
+import { firebaseConfig } from './firebase-config.js?v=0.29';
 
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0'; // Firebase の部品（版の番号を固定しておく）
 const notify = () => window.dispatchEvent(new CustomEvent('jdm-auth-changed'));
@@ -26,6 +26,8 @@ if (!configured) {
     window.jdmAuth = {
       configured: true,
       ready: false,
+      // 確認メールなどの送り主（Firebase が送る。名前は付けられないので、アプリの画面でこのアドレスを知らせる）
+      mailFrom: `noreply@${firebaseConfig.projectId}.firebaseapp.com`,
       get user() { return auth.currentUser; },
       // 新しく作る → 確認メールを送る
       async signUp(email, password) {

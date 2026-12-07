@@ -219,7 +219,10 @@ async function handleSpec(request, env, cors) {
 // ===== 入口：どの機能を使うかを振り分ける =====
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, rawEnv, ctx) {
+    // ctx（あとで続きの仕事をさせる道具）を env に付けて、各機能から使えるようにする。設定の値はそのまま読める
+    const env = Object.create(rawEnv);
+    env.ctx = ctx;
     const origin = request.headers.get('Origin') || '';
     const cors = corsHeaders(origin);
     const url = new URL(request.url);
@@ -252,7 +255,7 @@ export default {
 
     // ログインしなくても使える機能（通報・お問い合わせ・管理者）
     const openRoutes = {
-      '/report': handleReport, '/report-user': handleReportUser, '/contact': handleContact,
+      '/report': handleReport, '/report-user': handleReportUser, '/contact': handleContact, '/error': handleError,
       '/admin/list': handleAdminList, '/admin/photo': handleAdminPhoto, '/admin/action': handleAdminAction,
     };
     if (openRoutes[path]) {
@@ -470,6 +473,15 @@ const PHOTO_LIMIT_R2 = 8 * 1024 * 1024 * 1024;
 const PHOTO_LIMIT_KV = 0.8 * 1024 * 1024 * 1024;
 const PHOTO_ESTIMATE_BYTES = 300 * 1024; // 大きさを記録していなかった前の写真は、1枚300KBと見なして数える
 const PHOTO_TOTAL_KEY = 'photo_bytes_total';
+// ----- 運営者への知らせ（Discord）-----
+// Cloudflare の Secret「DISCORD_WEBHOOK_URL」に Discord のウェブフックの URL を入れると、通報などが届いたときに知らせる。
+// 送るのは「何が起きたか」と理由の種類だけ。通報のコメント・お問い合わせの文・メールアドレスは送らない（管理ページで見る）
+const NOTIFY_WINDOW_MS = 10 * 60 * 1000; // 同じ種類の知らせは10分に1回まで（続けて来ても、スマホが鳴り続けないように）
+const DEFAULT_ADMIN_PAGE = 'https://rarurcar.github.io/JDM-ZUKAN/admin.html';
+const FEEDBACK_KINDS = { bug: '不具合', hard: '使いにくい', idea: 'こんな機能がほしい', other: 'その他' };
+const ERROR_PER_DAY = 30;    // 1つの回線から1日に送れるエラーの記録
+const MAX_ERROR_ROWS = 300;  // エラーの記録は、新しいほうから300種類まで残す
+
 const PHOTO_PAUSED_MESSAGE = 'いまは写真の保存を休止しています（保存できる量の上限に近づいたため）。この記録はスマホの中に残っています';
 const FEED_PAGE = 20;                          // 「みんな」を1回に読み込む台数
 const HIDE_AFTER_REPORTS = 3;                  // この人数から通報されたら非表示にする
@@ -513,6 +525,29 @@ async function getPhoto(env, entryId) {
   // KV にしかない写真は、見に来たついでに R2 へ写す（次からは R2 から読む）
   if (old && env.PHOTOS) await env.PHOTOS.put(photoKey(entryId), old, PHOTO_META).catch(() => {});
   return old;
+}
+
+// 運営者に Discord で知らせる。kind ごとに windowMs の間で1回だけ送る（2回目からは管理ページで見てもらう）
+async function notifyAdmin(env, kind, text, windowMs = NOTIFY_WINDOW_MS) {
+  const hook = String(env.DISCORD_WEBHOOK_URL || '');
+  if (!/^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\//.test(hook)) return; // 設定がなければ何もしない
+  try {
+    const bucket = Math.floor(Date.now() / windowMs);
+    const count = await env.DB.prepare(
+      `INSERT INTO counters (key, count, expires) VALUES (?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET count = count + 1 RETURNING count`,
+    ).bind(`notify:${kind}:${bucket}`, Date.now() + windowMs * 2).first('count');
+    if (count !== 1) return;
+    const page = env.ADMIN_PAGE_URL || DEFAULT_ADMIN_PAGE;
+    const send = fetch(hook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // allowed_mentions を空にして、@everyone などで全員を呼び出さないようにする
+      body: JSON.stringify({ username: '車図鑑', content: `${text}\n管理ページ：${page}`, allowed_mentions: { parse: [] } }),
+    }).catch(() => {});
+    if (env.ctx && env.ctx.waitUntil) env.ctx.waitUntil(send); // 返事を待たせずに、裏で送る
+    else await send;
+  } catch { /* 知らせが送れなくても、本来の仕事は続ける */ }
 }
 
 // ----- 写真の合計の大きさ（自動ストップ用）-----
@@ -566,6 +601,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reports (
      entry_id TEXT PRIMARY KEY, reasons TEXT NOT NULL, reporters TEXT NOT NULL, comments TEXT NOT NULL,
      first_at INTEGER NOT NULL, last_at INTEGER NOT NULL)`,
+  // アプリで起きたエラー（同じエラーは1行にまとめて回数を数える）
+  `CREATE TABLE IF NOT EXISTS errors (
+     sig TEXT PRIMARY KEY, message TEXT NOT NULL, place TEXT NOT NULL, screen TEXT NOT NULL, version TEXT NOT NULL,
+     ua TEXT NOT NULL, count INTEGER NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS contacts (
      id TEXT PRIMARY KEY, message TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', uid TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)`,
@@ -588,6 +627,7 @@ const ADDED_COLUMNS = [
   "ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''", // 検索用の文字
   'ALTER TABLE users ADD COLUMN name_hidden INTEGER NOT NULL DEFAULT 0',  // ニックネームを確認中で隠している（v0.22〜）
   'ALTER TABLE entries ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0', // 写真の大きさ（v0.24〜。0 は記録していない前の写真）
+  "ALTER TABLE contacts ADD COLUMN kind TEXT NOT NULL DEFAULT ''",          // 意見の種類（v0.29〜。空ならふつうのお問い合わせ）
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -880,6 +920,7 @@ async function handleMySave(request, env, cors, me) {
   if (!(photo[0] === 0xff && photo[1] === 0xd8)) return json({ error: 'JPEGの写真ではありません' }, 415, cors);
   // 写真の合計が上限を超えるなら、保存しない（1日の回数は使わせない）
   if ((await photoTotal(env)) + photo.length > photoLimit(env)) {
+    await notifyAdmin(env, 'storage', '📦 写真の保存を休止しています（保存できる量の上限に達しました）。管理ページで写真の合計を確かめてください。', 24 * 60 * 60 * 1000);
     return json({ error: PHOTO_PAUSED_MESSAGE, code: 'storage_full' }, 507, cors);
   }
   const limit = await countDaily(env, `upload:${me.uid}`, UPLOAD_PER_DAY);
@@ -1224,6 +1265,7 @@ async function handleReport(request, env, cors) {
 
   const hide = PRIVACY_REASONS.includes(body.reason) || report.reporters.length >= HIDE_AFTER_REPORTS;
   if (hide && !entry.hidden) await env.DB.prepare('UPDATE entries SET hidden = 1 WHERE id = ?').bind(id).run();
+  await notifyAdmin(env, 'report', `🚩 投稿が通報されました（理由：${REPORT_REASONS[body.reason]}）${hide ? '。自動で非表示にしています' : ''}`);
   return json({ ok: true, hidden: hide || !!entry.hidden }, 200, cors);
 }
 
@@ -1257,6 +1299,7 @@ async function handleReportUser(request, env, cors) {
   // ニックネームの通報（本名や連絡先かもしれない）は、運営者が確認するまでニックネームを隠す
   const hideName = body.reason === 'name';
   if (hideName && !user.name_hidden) await env.DB.prepare('UPDATE users SET name_hidden = 1 WHERE uid = ?').bind(user.uid).run();
+  await notifyAdmin(env, 'report-user', `🚩 アカウントが通報されました（理由：${USER_REPORT_REASONS[body.reason]}）${hideName ? '。ニックネームを自動で隠しています' : ''}`);
   return json({ ok: true, nameHidden: hideName || !!user.name_hidden }, 200, cors);
 }
 
@@ -1275,8 +1318,42 @@ async function handleContact(request, env, cors) {
     const me = await requireUser(request, env, cors);
     if (!me.error) uid = me.uid;
   }
-  await env.DB.prepare('INSERT INTO contacts (id, message, email, uid, at) VALUES (?, ?, ?, ?, ?)')
-    .bind(randomId(12), message, email, uid, Date.now()).run();
+  // 意見の入口から来たときは、種類（不具合など）と、本人が選んだときだけ版・画面・端末の種類を付ける
+  const kind = FEEDBACK_KINDS[body?.kind] ? body.kind : '';
+  const meta = kind && body?.meta && typeof body.meta === 'object'
+    ? `\n\n―――\n版：${clip(body.meta.version, 20)}　画面：${clip(body.meta.screen, 40)}　端末：${clip(body.meta.device, 160)}`
+    : '';
+  await env.DB.prepare('INSERT INTO contacts (id, message, email, uid, at, kind) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(randomId(12), message + meta, email, uid, Date.now(), kind).run();
+  await notifyAdmin(env, kind ? 'feedback' : 'contact', kind ? `💬 意見が届きました（種類：${FEEDBACK_KINDS[kind]}）` : '✉ お問い合わせが届きました');
+  return json({ ok: true }, 200, cors);
+}
+
+// POST /error { message, place, screen, version, ua } … アプリで起きたエラーを記録する（ログイン不要）
+// 同じエラー（文・場所・版が同じ）は1行にまとめて回数を数える。初めてのエラーのときだけ、運営者に知らせる
+async function handleError(request, env, cors) {
+  const body = await request.json().catch(() => null);
+  const message = clip(body?.message, 300);
+  if (!message) return json({ error: 'エラーの内容がありません' }, 400, cors);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const limit = await countDaily(env, `error:${await hashText(ip)}`, ERROR_PER_DAY);
+  if (!limit.ok) return json({ ok: false }, 429, cors);
+  const place = clip(body.place, 200);
+  const version = clip(body.version, 20);
+  const sig = await hashText(`${message}|${place}|${version}`, 24);
+  const now = Date.now();
+  const count = await env.DB.prepare(
+    `INSERT INTO errors (sig, message, place, screen, version, ua, count, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+     ON CONFLICT(sig) DO UPDATE SET count = count + 1, last_at = excluded.last_at, screen = excluded.screen, ua = excluded.ua
+     RETURNING count`,
+  ).bind(sig, message, place, clip(body.screen, 40), version, clip(body.ua, 200), now, now).first('count');
+  if (count === 1) {
+    await notifyAdmin(env, 'error', `⚠ 新しいエラーが記録されました（${version || '版不明'}）：${message.slice(0, 80)}`);
+    // 古い記録は消して、300種類までにする
+    if (Math.random() < 0.1) {
+      await env.DB.prepare(`DELETE FROM errors WHERE sig NOT IN (SELECT sig FROM errors ORDER BY last_at DESC LIMIT ${MAX_ERROR_ROWS})`).run();
+    }
+  }
   return json({ ok: true }, 200, cors);
 }
 
@@ -1297,6 +1374,7 @@ async function handleAdminList(request, env, cors) {
      FROM reports r LEFT JOIN entries e ON e.id = r.entry_id LEFT JOIN users u ON u.uid = e.uid ORDER BY r.last_at DESC LIMIT 100`,
   ).all();
   const { results: contacts } = await env.DB.prepare('SELECT * FROM contacts ORDER BY at DESC LIMIT 100').all();
+  const { results: errors } = await env.DB.prepare('SELECT * FROM errors ORDER BY last_at DESC LIMIT 100').all();
   const { results: userReports } = await env.DB.prepare(
     `SELECT r.*, u.nickname, u.name_hidden, u.banned, u.uid FROM user_reports r LEFT JOIN users u ON u.public_id = r.public_id
      ORDER BY r.last_at DESC LIMIT 100`,
@@ -1308,6 +1386,9 @@ async function handleAdminList(request, env, cors) {
     })),
     userReasonNames: USER_REPORT_REASONS,
     photoStore: env.PHOTOS ? 'R2' : 'KV',
+    errors,
+    feedbackKinds: FEEDBACK_KINDS,
+    discord: Boolean(env.DISCORD_WEBHOOK_URL), // Discord の知らせが設定されているか
     storage: { total: await photoTotal(env), limit: photoLimit(env), paused: await photosPaused(env) },
     reports: reports.map((r) => ({
       entryId: r.entry_id, uid: r.uid, maker: r.maker, name: r.name, prefecture: r.prefecture, memo: r.memo,
@@ -1339,6 +1420,17 @@ async function handleAdminAction(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
   const { action, entryId } = body;
+  // clear-errors … エラーの記録を全部消す（直し終わったとき）
+  if (action === 'clear-errors') {
+    await env.DB.prepare('DELETE FROM errors').run();
+    return json({ ok: true }, 200, cors);
+  }
+  // test-notify … Discord に試しの知らせを送る（設定を確かめるため。10分に1回まで）
+  if (action === 'test-notify') {
+    if (!env.DISCORD_WEBHOOK_URL) return json({ error: 'DISCORD_WEBHOOK_URL がまだ設定されていません' }, 400, cors);
+    await notifyAdmin(env, 'test', '🔔 車図鑑からのテストの知らせです。これが届けば設定はできています。');
+    return json({ ok: true }, 200, cors);
+  }
   // recount-storage … 写真の合計の大きさを数え直す（ずれていそうなとき）
   if (action === 'recount-storage') {
     const total = await recountPhotos(env);

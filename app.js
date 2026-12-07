@@ -289,6 +289,35 @@ function setConfirmed(done) {
 // 中継サーバーが Claude API を呼ぶ。APIキーは中継サーバーの中だけにあり、このファイルにはない。
 const WORKER_URL = 'https://jdm-zukan-ai.easymicrosoft365.workers.dev/';
 
+// ===== エラーの記録 =====
+// アプリで思わぬエラーが起きたら、その内容をサーバーに送る（運営者が管理ページで見て直すため）。
+// 送るのは、エラーの文・起きた場所・画面・版・ブラウザの種類だけ。文の中の URL とメールアドレスは消してから送る
+const appVersion = () => (document.querySelector('.menu-version')?.textContent.match(/v[\d.]+/) || ['?'])[0];
+const activeScreen = () => document.querySelector('.screen.is-active')?.id || '';
+const sentErrors = new Set(); // 同じエラーは、開いている間に1回だけ送る
+function reportError(message, place) {
+  const text = String(message || '').replace(/https?:\/\/\S+/g, '[URL]').replace(/[^\s@]+@[^\s@]+/g, '[メール]').slice(0, 300);
+  if (!text || text === 'Script error.' || sentErrors.has(text + place) || sentErrors.size >= 10) return;
+  sentErrors.add(text + place);
+  try {
+    fetch(new URL('error', WORKER_URL), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, place: String(place || '').slice(0, 200), screen: activeScreen(), version: appVersion(), ua: navigator.userAgent.slice(0, 200) }),
+      keepalive: true, // 画面を閉じる直前のエラーでも送れるように
+    }).catch(() => {});
+  } catch { /* 送れなくても、アプリは続ける */ }
+}
+window.addEventListener('error', (event) => {
+  const file = String(event.filename || '').split('/').pop().split('?')[0];
+  reportError(event.message, `${file}:${event.lineno}:${event.colno}`);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason;
+  const where = String(reason?.stack || '').split('\n').find((line) => /\.js/.test(line)) || 'promise';
+  reportError(reason?.message || String(reason), where.replace(/https?:\/\/[^/]+\//, '').replace(/\?v=[\d.]+/, '').trim());
+});
+
 // 料金の目安を出すための、モデルごとの値段（100万トークンあたりのドル。[入力, 出力]）
 // 出典：Claude API の公式ドキュメント（モデル一覧）。Haiku は「〜から」の最低価格
 const PRICES = {
@@ -2173,6 +2202,7 @@ function renderLoggedOut() {
       try {
         await authState().resetPassword(form.elements.namedItem('email').value.trim());
         status.textContent = 'メールを送りました（届かないときは迷惑メールのフォルダも見てください）。';
+        if (!form.querySelector('.mail-from')) status.after(mailFromBox());
       } catch (error) {
         status.textContent = authErrorText(error);
         submit.disabled = false;
@@ -2203,9 +2233,19 @@ function renderLoggedOut() {
   accountContent.appendChild(form);
 }
 
+// 確認メールなどの送り主を知らせる枠（「noreply@…」だけだと、車図鑑からのメールだと気づきにくいため）
+function mailFromBox() {
+  const box = makeElement('div', 'mail-from');
+  box.appendChild(makeElement('p', 'mail-from-label', '車図鑑からのメールは、この送り主から届きます'));
+  box.appendChild(makeElement('p', 'mail-from-address', authState().mailFrom || 'noreply@（プロジェクトID）.firebaseapp.com'));
+  box.appendChild(makeElement('p', 'hint small', '迷惑メールに入ることがあります。見つからないときは、このアドレスで検索してください。'));
+  return box;
+}
+
 // ログインしたが、メールの確認がまだのとき
 function renderUnverified(user) {
   accountContent.appendChild(makeElement('p', '', `${user.email} に確認メールを送りました。`));
+  accountContent.appendChild(mailFromBox());
   accountContent.appendChild(makeElement('p', 'hint',
     'メールの中のリンクを押してから、下の「確認した」を押してください。届かないときは迷惑メールのフォルダも見てください。'));
   const status = makeElement('p', 'hint', accountNote);
@@ -3085,6 +3125,7 @@ async function openPost(entryId, summary, fromScreen) {
   postReturnScreen = fromScreen;
   reportForm.hidden = true;
   reportForm.reset();
+  reportForm.querySelector('button[type=submit]').disabled = false; // 前の投稿を通報したあとでも、次の投稿は通報できるように
   reportOpen.hidden = false;
   reportStatus.textContent = '';
   renderPost(summary);
@@ -3623,6 +3664,56 @@ document.getElementById('menu-tutorial').addEventListener('click', () => {
   setMenu(false);
   openTutorial();
 });
+// ===== 意見・不具合を送る =====
+const feedback = document.getElementById('feedback');
+const feedbackForm = document.getElementById('feedback-form');
+let feedbackReturnFocus = null;
+let feedbackFromScreen = '';
+function openFeedback() {
+  feedbackReturnFocus = document.activeElement;
+  feedbackFromScreen = activeScreen(); // 開く前の画面（不具合が起きた画面）を覚えておく
+  document.getElementById('feedback-status').textContent = '';
+  feedback.hidden = false;
+  document.body.classList.add('menu-open');
+  document.getElementById('feedback-title').focus();
+}
+function closeFeedback() {
+  feedback.hidden = true;
+  document.body.classList.remove('menu-open');
+  if (feedbackReturnFocus && feedbackReturnFocus.focus) feedbackReturnFocus.focus();
+}
+document.getElementById('beta-button').addEventListener('click', openFeedback);
+document.getElementById('profile-feedback').addEventListener('click', openFeedback);
+document.getElementById('menu-feedback').addEventListener('click', () => { setMenu(false); openFeedback(); });
+document.getElementById('feedback-cancel').addEventListener('click', closeFeedback);
+feedback.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeFeedback(); });
+feedback.addEventListener('click', (event) => { if (event.target === feedback) closeFeedback(); }); // 外側を押したら閉じる
+feedbackForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = document.getElementById('feedback-status');
+  const submit = feedbackForm.querySelector('button[type=submit]');
+  const value = (name) => feedbackForm.elements.namedItem(name).value.trim();
+  submit.disabled = true;
+  status.textContent = '送っています…';
+  try {
+    await postJson('contact', {
+      kind: feedbackForm.querySelector('input[name=kind]:checked').value,
+      message: value('message'),
+      email: value('email'),
+      meta: feedbackForm.elements.namedItem('withMeta').checked
+        ? { version: appVersion(), screen: feedbackFromScreen, device: navigator.userAgent }
+        : null,
+    });
+    feedbackForm.reset();
+    closeFeedback();
+    showToast('送りました。ありがとうございます！');
+  } catch (error) {
+    status.textContent = `送れませんでした：${error.message}`;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 // 初めて開いたとき（他の人の図鑑のリンクから来たときは、まずその図鑑を見せる）
 if (!readStore(TUTORIAL_KEY, false) && !viewUserId) openTutorial();
 

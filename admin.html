@@ -38,7 +38,16 @@
     <h2>通報されたアカウント <small id="user-report-count" class="count"></small></h2>
     <div id="user-reports"></div>
 
-    <h2>お問い合わせ <small id="contact-count" class="count"></small></h2>
+    <h2>エラーの記録 <small id="error-count" class="count"></small></h2>
+    <p class="hint small">利用者のスマホで起きたエラーです。同じエラーは1つにまとめて回数を数えます。直し終わったら消してください。</p>
+    <div id="errors"></div>
+    <button id="clear-errors" class="small-button" hidden>エラーの記録を全部消す</button>
+
+    <h2>運営者への知らせ（Discord）</h2>
+    <p id="discord-state" class="hint">読み込むと表示します。</p>
+    <button id="test-notify" class="small-button" hidden>試しに知らせを送る</button>
+
+    <h2>お問い合わせ・意見 <small id="contact-count" class="count"></small></h2>
     <div id="contacts"></div>
   </main>
 
@@ -81,6 +90,9 @@
         const data = await callAdmin('admin/list', {});
         statusText.textContent = `読み込みました（${new Date().toLocaleString('ja-JP')}）`;
         renderPhotoStore(data.photoStore);
+        renderErrors(data.errors || []);
+        renderDiscord(data.discord);
+        feedbackKinds = data.feedbackKinds || {};
         renderUsage(data.storage);
         renderReports(data.reports, data.reasonNames);
         renderUserReports(data.userReports || [], data.userReasonNames || {});
@@ -250,6 +262,51 @@
       });
     }
 
+    let feedbackKinds = {};
+
+    // エラーの記録
+    function renderErrors(errors) {
+      const box = document.getElementById('errors');
+      box.innerHTML = '';
+      document.getElementById('error-count').textContent = `${errors.length}種類`;
+      document.getElementById('clear-errors').hidden = errors.length === 0;
+      if (errors.length === 0) box.appendChild(el('p', 'hint', 'エラーの記録はありません。'));
+      errors.forEach((e) => {
+        const card = el('div', 'admin-card');
+        card.appendChild(el('p', '', e.message));
+        card.appendChild(el('p', 'hint small',
+          `${e.count}回 ／ 最後：${new Date(e.last_at).toLocaleString('ja-JP')} ／ 版：${e.version || '?'} ／ 画面：${e.screen || '?'} ／ 場所：${e.place || '?'}`));
+        card.appendChild(el('p', 'hint small', `端末：${e.ua}`));
+        box.appendChild(card);
+      });
+    }
+    document.getElementById('clear-errors').addEventListener('click', async () => {
+      if (!window.confirm('エラーの記録を全部消します。よろしいですか？')) return;
+      try {
+        await callAdmin('admin/action', { action: 'clear-errors' });
+        renderErrors([]);
+        statusText.textContent = 'エラーの記録を消しました。';
+      } catch (error) {
+        statusText.textContent = `消せませんでした：${error.message}`;
+      }
+    });
+
+    // Discord の知らせ
+    function renderDiscord(on) {
+      document.getElementById('discord-state').textContent = on
+        ? '設定されています。通報・お問い合わせ・意見・新しいエラー・写真の保存の休止を Discord に知らせます（同じ種類は10分に1回まで）。'
+        : 'まだ設定されていません（Cloudflare の Secret に DISCORD_WEBHOOK_URL を入れると使えます）。';
+      document.getElementById('test-notify').hidden = !on;
+    }
+    document.getElementById('test-notify').addEventListener('click', async () => {
+      try {
+        await callAdmin('admin/action', { action: 'test-notify' });
+        statusText.textContent = 'Discord に試しの知らせを送りました。届いたか確かめてください（10分以内に2回目を押しても送られません）。';
+      } catch (error) {
+        statusText.textContent = `送れませんでした：${error.message}`;
+      }
+    });
+
     function renderContacts(contacts) {
       const box = document.getElementById('contacts');
       box.innerHTML = '';
@@ -257,7 +314,8 @@
       if (contacts.length === 0) box.appendChild(el('p', 'hint', 'お問い合わせはありません。'));
             contacts.forEach((c) => {
         const card = el('div', 'admin-card');
-        card.appendChild(el('p', 'hint', `${new Date(c.at).toLocaleString('ja-JP')} ／ 返信先：${c.email || 'なし'} ／ ${c.uid ? 'ログイン中の人から' : 'ログインなし'}`));
+        const kindLabel = c.kind ? `【意見：${feedbackKinds[c.kind] || c.kind}】` : '【お問い合わせ】';
+        card.appendChild(el('p', 'hint', `${kindLabel} ${new Date(c.at).toLocaleString('ja-JP')} ／ 返信先：${c.email || 'なし'} ／ ${c.uid ? 'ログイン中の人から' : 'ログインなし'}`));
         card.appendChild(el('p', '', c.message));
         const done = el('button', 'small-button', '対応済みにする（消す）');
         done.addEventListener('click', async () => {

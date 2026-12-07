@@ -1612,3 +1612,61 @@ body.menu-open { overflow: hidden; }
   padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
 }
 .app-header.is-plain h1 { font-size: 18px; }
+
+/* 確認メールの送り主を知らせる枠 */
+.mail-from {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #3a414b;
+  border-radius: 10px;
+  background: var(--panel);
+}
+.mail-from p { margin: 2px 0; }
+.mail-from-label { color: var(--sub); font-size: 13px; }
+.mail-from-address { font-weight: bold; font-size: 15px; word-break: break-all; user-select: all; }
+
+/* ===== v0.29：β版の印・意見の入口 ===== */
+.beta-button {
+  justify-self: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid #3a414b;
+  border-radius: 50%;
+  background: none;
+  color: #c9d1d9;
+  font: inherit;
+  font-size: 15px;
+  font-weight: bold;
+}
+.beta-button:active { background: var(--line); }
+.beta-card {
+  margin: 4px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #3a414b;
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.beta-card p { margin: 0 0 8px; }
+.feedback-card { text-align: left; max-height: calc(100vh - 40px); overflow-y: auto; }
+.feedback-card .tutorial-title { text-align: center; }
+.feedback-kinds { margin: 0 0 10px; padding: 8px 10px 2px; border: 1px solid #3a414b; border-radius: 10px; }
+.feedback-kinds legend { padding: 0 4px; color: var(--sub); font-size: 13px; }
+.feedback-card .check { display: flex; gap: 8px; align-items: center; min-height: 36px; font-size: 14px; }
+.feedback-card .check input { flex: none; width: 18px; height: 18px; margin: 0; }
+.feedback-label { display: block; margin: 0 0 10px; color: var(--sub); font-size: 13px; }
+.feedback-label textarea,
+.feedback-label input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid #3a414b;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px; /* 16px より小さいと、iPhone で入力時に画面が拡大されてしまう */
+}
