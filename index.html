@@ -18,12 +18,21 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="図鑑が並ぶ本棚の真ん中に、車図鑑が1冊">
   <meta name="twitter:card" content="summary_large_image">
-  <!-- ?v=0.31 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <!-- ホーム画面に追加したときの名前・アイコン・色（v0.32〜） -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#111418">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="車図鑑">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <!-- ?v=0.32 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
   <!-- 見出しの「車図鑑」だけに使う明朝体（Google Fonts）。text= で3文字分だけ読み込むので軽い。読めなくても端末の明朝体で表示される -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&text=%E8%BB%8A%E5%9B%B3%E9%91%91&display=swap">
-  <link rel="stylesheet" href="style.css?v=0.31">
+  <link rel="stylesheet" href="style.css?v=0.32">
 </head>
 <body>
   <header class="app-header">
@@ -52,7 +61,7 @@
       <li><a href="terms.html#contact">お問い合わせ・削除のご依頼</a></li>
     </ul>
     <!-- 版の番号（スマホで最新版が開けているかの確認用） -->
-    <p class="menu-version">試作版 v0.31</p>
+    <p class="menu-version">試作版 v0.32</p>
   </nav>
 
   <main>
@@ -255,6 +264,8 @@
       <h2>プロフィール</h2>
       <!-- アイコン・ニックネーム・自己紹介・飾った実績（中身は app.js の renderProfileCard で作る） -->
       <div id="profile-card"></div>
+      <!-- フォロー中の人（開け閉めできる） -->
+      <div id="following-box"></div>
       <p id="profile-stats" class="profile-stats"></p>
       <!-- 試作版のお知らせと、意見の入口 -->
       <div class="beta-card">
@@ -341,8 +352,18 @@
         <h3 class="section-title" id="search-cars-title">車</h3>
         <ul id="search-cars" class="zukan-list"></ul>
       </div>
+      <!-- 新着・フォロー中・今週のランキングの切り替え（v0.32〜） -->
+      <div class="feed-modes" role="tablist" aria-label="みんなの投稿の表示">
+        <button class="feed-mode is-active" data-mode="all" role="tab" aria-selected="true">新着</button>
+        <button class="feed-mode" data-mode="following" role="tab" aria-selected="false">フォロー中</button>
+        <button class="feed-mode" data-mode="ranking" role="tab" aria-selected="false">今週のランキング</button>
+      </div>
+      <div id="ranking-area" hidden>
+        <div id="ranking-list"></div>
+        <p id="ranking-status" class="hint feed-status"></p>
+      </div>
       <div id="feed-area">
-        <p class="hint small">公開した人が選んだ時間のあとに、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。</p>
+        <p id="feed-hint" class="hint small">公開した人が選んだ時間のあとに、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。</p>
         <ul id="feed-list" class="feed-list"></ul>
         <p id="feed-status" class="hint feed-status"></p>
       </div>
@@ -420,6 +441,24 @@
   </div>
 
   <!-- 意見・不具合を送る（どの画面からでも開ける） -->
+  <!-- 投稿のシェア（v0.32〜）。画像を作って、共有・保存・X・LINE・リンクのコピーを選ぶ -->
+  <div id="share-dialog" class="tutorial" role="dialog" aria-modal="true" aria-labelledby="share-title" hidden>
+    <div class="tutorial-card share-card">
+      <h2 id="share-title" class="tutorial-title">シェア</h2>
+      <img id="share-preview" class="share-preview" alt="シェアする画像">
+      <p id="share-status" class="hint"></p>
+      <div id="share-buttons" class="share-buttons" hidden>
+        <button id="share-native" class="big-button">共有する</button>
+        <a id="share-save" class="small-button">画像を保存</a>
+        <a id="share-x" class="small-button" target="_blank" rel="noopener">X に投稿</a>
+        <a id="share-line" class="small-button" target="_blank" rel="noopener">LINE で送る</a>
+        <button id="share-copy" class="small-button">リンクをコピー</button>
+      </div>
+      <p class="hint small">X と LINE には、画像ではなく投稿へのリンクが送られます。画像も載せたいときは、先に「画像を保存」してから添えてください。</p>
+      <button id="share-close" class="small-button share-close">閉じる</button>
+    </div>
+  </div>
+
   <div id="feedback" class="tutorial" role="dialog" aria-modal="true" aria-labelledby="feedback-title" hidden>
     <form id="feedback-form" class="tutorial-card feedback-card">
       <h2 id="feedback-title" class="tutorial-title" tabindex="-1">意見・不具合を送る</h2>
@@ -451,8 +490,8 @@
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.31"></script>
+  <script src="app.js?v=0.32"></script>
   <!-- ログインの仕組み（Firebase）。type="module" なので app.js のあとに動く -->
-  <script type="module" src="auth.js?v=0.31"></script>
+  <script type="module" src="auth.js?v=0.32"></script>
 </body>
 </html>

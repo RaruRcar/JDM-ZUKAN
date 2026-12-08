@@ -1969,3 +1969,99 @@ details[open] > .achv-sum::after { transform: rotate(-135deg) translate(-2px, -2
 .caption-edit { margin: 10px 0; }
 .caption-now { margin: 0 0 8px; line-height: 1.6; word-break: break-word; }
 .caption-form input { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+
+/* ===== v0.32：フォロー・ランキング・シェア ===== */
+/* 「みんな」の切り替え（新着・フォロー中・今週のランキング） */
+.feed-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.feed-mode {
+  min-height: 40px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--sub);
+  font: inherit;
+  font-size: 14px;
+  font-weight: bold;
+  box-shadow: none;
+}
+.feed-mode.is-active { background: #2a2f36; color: var(--text); }
+#ranking-area[hidden], #feed-area[hidden] { display: none; }
+
+/* ランキング */
+.ranking-section { margin-bottom: 18px; }
+.rank-list { list-style: none; margin: 0; padding: 0; }
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 64px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.rank-no {
+  flex: none;
+  width: 28px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: bold;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.rank-no.is-top1 { color: #d9b85c; }
+.rank-no.is-top2 { color: #c0c6cc; }
+.rank-no.is-top3 { color: #c58a5a; }
+.rank-photo { flex: none; width: 64px; height: 48px; object-fit: cover; border-radius: 6px; background: #2a2f36; }
+.rank-text { flex: 1; min-width: 0; margin: 0; }
+.rank-text p { margin: 0; }
+.rank-name { font-weight: bold; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-caption { font-size: 12px; color: #c9d1d9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-user { font-size: 12px; color: var(--sub); }
+.rank-value { flex: none; font-size: 13px; font-weight: bold; color: #f1d98a; font-variant-numeric: tabular-nums; }
+
+/* フォロー */
+.follow-row { margin-bottom: 8px; }
+.follow-row .follow-button { flex: 1; }
+.follow-button { background: var(--text); color: #111418; border-color: var(--text); font-weight: bold; }
+.follow-button.is-following { background: var(--panel); color: var(--text); border-color: var(--line); }
+.profile-names { min-width: 0; }
+.follow-count { margin: 4px 0 0; font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.follow-count:empty { display: none; }
+.following-details {
+  margin: 0 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.following-details > summary { padding: 12px 14px; min-height: 44px; box-sizing: border-box; cursor: pointer; font-weight: bold; }
+.following-details > .hint, .following-details > .user-list { margin: 0 14px 12px; }
+.following-details .user-row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+
+/* 投稿の詳しい画面：いいね！とシェアを横に並べる */
+.post-actions { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.share-button { min-height: 40px; }
+#publish-area .share-button { display: block; margin: 8px 0; }
+
+/* シェアの画面 */
+.share-card { max-height: calc(100vh - 40px); overflow-y: auto; }
+.share-preview { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 10px; background: #2a2f36; margin: 4px 0 10px; }
+.share-preview:not([src]) { visibility: hidden; }
+.share-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.share-buttons[hidden] { display: none; }
+.share-buttons .big-button { grid-column: 1 / -1; }
+.share-buttons .big-button[hidden] { display: none; }
+.share-buttons a.small-button { display: flex; align-items: center; justify-content: center; text-decoration: none; text-align: center; }
+.share-close { display: block; width: 100%; margin-top: 4px; }

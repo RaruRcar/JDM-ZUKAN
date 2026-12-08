@@ -11,6 +11,8 @@
 // 誰でも使える機能：
 //   ・GET  /feed, /u/公開ID, /e/記録ID, /photo/記録ID … みんなの投稿・その人の図鑑・1台分・写真
 //   ・GET  /avatar/公開ID              … プロフィールのアイコン
+//   ・GET  /ranking                    … 今週（この7日間）のランキング
+//   ・POST /my/follow, /my/following, /my/feed-following … フォローする・やめる、フォロー中の人、フォロー中の人の投稿
 //   ・POST /report, /contact           … 通報・お問い合わせ
 // 管理者だけの機能（ADMIN_TOKEN という秘密の合言葉が必要）：
 //   ・POST /admin/list, /admin/photo, /admin/action
@@ -233,7 +235,7 @@ export default {
     if (request.method === 'GET') {
       const routes = {
         u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry,
-        search: handleSearch, rarity: handleRarity, same: handleSameModel, avatar: handlePublicAvatar,
+        search: handleSearch, rarity: handleRarity, same: handleSameModel, avatar: handlePublicAvatar, ranking: handleRanking,
       };
       const first = url.pathname.split('/')[1];
       if (url.pathname === '/feed' || routes[first]) {
@@ -272,6 +274,7 @@ export default {
       '/me': handleMe, '/me/nickname': handleNickname, '/my/profile': handleProfile,
       '/my/list': handleMyList, '/my/save': handleMySave, '/my/photo': handleMyPhoto, '/my/delete': handleMyDelete,
       '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/reschedule': handleMyReschedule, '/my/caption': handleMyCaption,
+      '/my/follow': handleMyFollow, '/my/following': handleMyFollowing, '/my/feed-following': handleMyFollowFeed,
       '/my/like': handleMyLike, '/my/liked': handleMyLiked, '/my/block': handleMyBlock, '/my/blocks': handleMyBlocks,
       '/my/delete-account': handleDeleteAccount,
     };
@@ -448,6 +451,9 @@ const PUBLISH_DELAY_HOURS = [0, 1, 6, 24, 72]; // 公開するまでの時間と
 const DEFAULT_PUBLISH_DELAY_HOURS = 24;          // 選ばなかったときは24時間後（今いる場所が分かりにくくなる）
 const RARITY_MIN_USERS = 5;                      // 公開している人がこの人数より少ないうちは、レア度を「集計中」にする
 const KINDS = ['real', 'replica', 'unknown'];   // 本物（ノーマル）／レプリカ・仕様車／わからない
+const FOLLOW_PER_DAY = 200;                      // 1人が1日にフォローする・やめる回数（v0.32〜）
+const MAX_FOLLOWS = 500;                         // フォローできる人数
+const RANKING_DAYS = 7;                          // ランキングで見る日数（今日を入れて7日）
 const LIKE_PER_DAY = 300;                        // 1人が1日に「いいね！」を押せる回数（取り消しも数える）
 const MAX_BLOCKS = 500;                          // 1人がブロックできる人数
 const DEFAULT_NICKNAME = '名無しの車好き';
@@ -646,6 +652,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS blocks (
      uid TEXT NOT NULL, blocked_uid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, blocked_uid))`,
   'CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_uid)',
+  // フォロー（uid の人が followed_uid の人をフォローしている。v0.32〜）
+  `CREATE TABLE IF NOT EXISTS follows (
+     uid TEXT NOT NULL, followed_uid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, followed_uid))`,
+  'CREATE INDEX IF NOT EXISTS follows_followed ON follows(followed_uid)',
   // アカウントの通報（投稿の通報 reports と同じ形）
   `CREATE TABLE IF NOT EXISTS user_reports (
      public_id TEXT PRIMARY KEY, reasons TEXT NOT NULL, reporters TEXT NOT NULL, comments TEXT NOT NULL,
@@ -1173,8 +1183,65 @@ async function handleMyBlock(request, env, cors, me) {
   await env.DB.batch([
     env.DB.prepare('INSERT OR IGNORE INTO blocks (uid, blocked_uid, at) VALUES (?, ?, ?)').bind(me.uid, target.uid, Date.now()),
     env.DB.prepare('DELETE FROM likes WHERE uid = ? AND entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(target.uid, me.uid),
+    // フォローも、おたがいに外す（v0.32〜）
+    env.DB.prepare('DELETE FROM follows WHERE (uid = ? AND followed_uid = ?) OR (uid = ? AND followed_uid = ?)')
+      .bind(me.uid, target.uid, target.uid, me.uid),
   ]);
   return json({ ok: true, blocked: true }, 200, cors);
+}
+
+// POST /my/follow … フォローする・やめる { publicId, follow: true / false }。答えは { following, followers（相手のフォロワーの数） }
+// 相手にブロックされているときはフォローできない（相手に知らせることはしない）
+async function handleMyFollow(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  const publicId = String(body.publicId || '');
+  if (!ID_PATTERN.test(publicId)) return json({ error: 'アカウントの番号がおかしいです' }, 400, cors);
+  const target = await env.DB.prepare('SELECT uid, banned FROM users WHERE public_id = ?').bind(publicId).first();
+  if (!target || target.banned) return json({ error: 'そのアカウントは見つかりません' }, 404, cors);
+  if (target.uid === me.uid) return json({ error: '自分はフォローできません' }, 400, cors);
+  const user = await env.DB.prepare('SELECT banned FROM users WHERE uid = ?').bind(me.uid).first();
+  if (!user) return json({ error: '先にアカウントの準備が必要です' }, 400, cors);
+  if (user.banned) return json({ error: 'このアカウントは利用が停止されています' }, 403, cors);
+  const limit = await countDaily(env, `follow:${me.uid}`, FOLLOW_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, 429, cors);
+  if (body.follow === false) {
+    await env.DB.prepare('DELETE FROM follows WHERE uid = ? AND followed_uid = ?').bind(me.uid, target.uid).run();
+  } else {
+    const blocked = await env.DB.prepare('SELECT 1 AS b FROM blocks WHERE uid = ? AND blocked_uid = ?').bind(target.uid, me.uid).first('b');
+    if (blocked) return json({ error: 'このアカウントはフォローできません' }, 403, cors);
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM follows WHERE uid = ?').bind(me.uid).first('n');
+    if (count >= MAX_FOLLOWS) return json({ error: `フォローできるのは${MAX_FOLLOWS}人までです` }, 400, cors);
+    await env.DB.prepare('INSERT OR IGNORE INTO follows (uid, followed_uid, at) VALUES (?, ?, ?)').bind(me.uid, target.uid, Date.now()).run();
+  }
+  const followers = await env.DB.prepare('SELECT COUNT(*) AS n FROM follows WHERE followed_uid = ?').bind(target.uid).first('n');
+  return json({ following: body.follow !== false, followers }, 200, cors);
+}
+
+// POST /my/following … 自分がフォローしている人の一覧（新しくフォローした人が上）
+async function handleMyFollowing(request, env, cors, me) {
+  const { results } = await env.DB.prepare(
+    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, f.at
+     FROM follows f JOIN users u ON u.uid = f.followed_uid WHERE f.uid = ? AND u.banned = 0 ORDER BY f.at DESC`,
+  ).bind(me.uid).all();
+  return json({ following: results }, 200, cors);
+}
+
+// POST /my/feed-following { before } … フォロー中の人の投稿（新しい順。形は /feed と同じ）
+async function handleMyFollowFeed(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  const [beforeAt, beforeId] = String(body.before || '').split('_');
+  const now = Date.now();
+  const cursor = Number(beforeAt) > 0 && ID_PATTERN.test(beforeId || '');
+  const sql = `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid
+    WHERE ${VISIBLE} AND e.uid IN (SELECT followed_uid FROM follows WHERE uid = ?)
+    ${cursor ? 'AND (e.publish_at < ? OR (e.publish_at = ? AND e.id < ?))' : ''}
+    ORDER BY e.publish_at DESC, e.id DESC LIMIT ?`;
+  const params = cursor ? [now, me.uid, Number(beforeAt), Number(beforeAt), beforeId, FEED_PAGE + 1] : [now, me.uid, FEED_PAGE + 1];
+  const { results } = await env.DB.prepare(sql).bind(...params).all();
+  const items = results.slice(0, FEED_PAGE);
+  const last = items[items.length - 1];
+  const next = results.length > FEED_PAGE ? `${last.publishAt}_${last.id}` : null;
+  return json({ items, next }, 200, cors);
 }
 
 // POST /my/blocks … 自分がブロックしている人の一覧
@@ -1220,6 +1287,7 @@ async function deleteAllOf(env, uid) {
     env.DB.prepare('DELETE FROM reports WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
     env.DB.prepare('DELETE FROM likes WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(uid),
     env.DB.prepare('DELETE FROM likes WHERE uid = ?').bind(uid), // その人が押したいいね！も消す
+    env.DB.prepare('DELETE FROM follows WHERE uid = ? OR followed_uid = ?').bind(uid, uid), // フォロー・フォロワー
     env.DB.prepare('DELETE FROM entries WHERE uid = ?').bind(uid),
   ]);
 }
@@ -1267,7 +1335,14 @@ async function handlePublicList(url, env) {
   const { results } = await env.DB.prepare(
     `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid WHERE u.public_id = ? AND ${VISIBLE} ORDER BY e.publish_at DESC LIMIT 300`,
   ).bind(publicId, Date.now()).all();
-  return json({ nickname: user.nickname, ...profile, entries: results }, 200, { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
+  // フォロー中・フォロワーの人数（利用停止の人は数えない）
+  const follows = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM follows f JOIN users a ON a.uid = f.uid WHERE f.followed_uid = x.uid AND a.banned = 0) AS followers,
+            (SELECT COUNT(*) FROM follows f JOIN users b ON b.uid = f.followed_uid WHERE f.uid = x.uid AND b.banned = 0) AS following
+     FROM users x WHERE x.public_id = ?`,
+  ).bind(publicId).first();
+  return json({ nickname: user.nickname, ...profile, followers: follows?.followers || 0, following: follows?.following || 0, entries: results },
+    200, { ...publicHeaders, 'Cache-Control': 'public, max-age=30' });
 }
 
 // LIKE で使う文字のうち、特別な意味のある % _ \ をただの文字にする
@@ -1345,6 +1420,43 @@ async function handlePublicPhoto(url, env) {
   const photo = await getPhoto(env, id);
   if (!photo) return notFound;
   return new Response(photo, { headers: { ...publicHeaders, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=3600' } });
+}
+
+// GET /ranking … 今週（この7日間）のランキング。5分ごとに作り直す（それまでは覚えたものを返す）
+//   likes   … この7日間に、ほかの人からのいいね！が多かった投稿
+//   rare    … この7日間に公開された車のうち、その車種を公開している人が3人以下のもの（激レア・幻）
+//   hunters … この7日間に、たくさん公開した人
+async function handleRanking(url, env) {
+  const now = Date.now();
+  const since = now - RANKING_DAYS * 24 * 60 * 60 * 1000;
+  const headers = { ...publicHeaders, 'Cache-Control': 'public, max-age=300' };
+  const { results: likes } = await env.DB.prepare(
+    `SELECT * FROM (
+       SELECT ${PUBLIC_COLUMNS}, (SELECT COUNT(*) FROM likes l WHERE l.entry_id = e.id AND l.at >= ? AND l.uid != e.uid) AS weekLikes
+       FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE}
+     ) WHERE weekLikes > 0 ORDER BY weekLikes DESC, publishAt DESC LIMIT 10`,
+  ).bind(since, now).all();
+  const total = await env.DB.prepare(`SELECT COUNT(DISTINCT e.uid) AS n FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE}`)
+    .bind(now).first('n');
+  let rare = [];
+  if (total >= RARITY_MIN_USERS) {
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM (
+         SELECT ${PUBLIC_COLUMNS},
+           (SELECT COUNT(DISTINCT e2.uid) FROM entries e2 JOIN users u2 ON u2.uid = e2.uid
+            WHERE e2.model_key = e.model_key AND e2.is_public = 1 AND e2.hidden = 0 AND e2.publish_at <= ? AND u2.banned = 0) AS owners
+         FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE} AND e.publish_at >= ? AND e.model_key != ''
+       ) WHERE owners <= 3 ORDER BY owners ASC, publishAt DESC LIMIT 30`,
+    ).bind(now, now, since).all();
+    const seen = new Set(); // 同じ車種は1つだけ（いちばん新しいもの）
+    rare = results.filter((r) => !seen.has(r.modelKey) && seen.add(r.modelKey)).slice(0, 10);
+  }
+  const { results: hunters } = await env.DB.prepare(
+    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, COUNT(*) AS count, MAX(e.publish_at) AS lastAt
+     FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE} AND e.publish_at >= ?
+     GROUP BY e.uid ORDER BY count DESC, lastAt DESC LIMIT 10`,
+  ).bind(now, since).all();
+  return json({ since, days: RANKING_DAYS, rarityReady: total >= RARITY_MIN_USERS, minUsers: RARITY_MIN_USERS, likes, rare, hunters }, 200, headers);
 }
 
 // GET /avatar/公開ID?v=変えた時刻 … プロフィールのアイコン（利用停止・確認中のアカウントは見せない）

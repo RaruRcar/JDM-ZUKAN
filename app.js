@@ -1955,6 +1955,7 @@ window.addEventListener('jdm-auth-changed', async () => {
   }
   if (cloud.me) await loadBlocks();
   else { blockedUsers.clear(); saveBlocks(); } // ブロックはアカウントごとなので、ログアウトしたら外す
+  await loadFollowing(); // フォローしている人（ログアウトしたら空にする）
   updateHeaderButton();
   updateShareBox();
   renderAccount();
@@ -2468,6 +2469,11 @@ function renderPublish(entry) {
       publishArea.appendChild(makeElement('p', 'like-total', `♥ いいね！ ${p.likes || 0}件${p.selfLiked ? '（このほかに自分のいいね！1件。実績には数えません）' : ''}`));
     }
     if (!p.hidden) publishArea.appendChild(captionEditor(entry));
+    if (shown && !p.hidden) {
+      publishArea.appendChild(shareButton({
+        id: entry.serverId, maker: entry.maker, name: entry.name, caption: p.caption || '', nickname: cloud.me?.nickname, modelKey: groupKey(entry),
+      }));
+    }
     // まだ表示されていなければ、表示する時間を変えられる（今から○時間後にする）
     if (!shown && !p.hidden) {
       const row = makeElement('div', 'reschedule-row');
@@ -2749,6 +2755,7 @@ const viewUserId = new URLSearchParams(location.search).get('u');
 let publicReturnScreen = 'screen-feed';
 if (viewUserId) showPublicZukan(viewUserId, null);
 
+let publicFollowCounts = { followers: 0, following: 0 };
 async function showPublicZukan(publicId, fromScreen) {
   publicReturnScreen = fromScreen || 'screen-feed';
   document.getElementById('public-start').hidden = Boolean(fromScreen); // リンクから来た人にだけ「自分も作る」を出す
@@ -2771,7 +2778,11 @@ async function showPublicZukan(publicId, fromScreen) {
     renderPublicActions(publicId, data.nickname);
     if (!isBlocked(publicId)) {
       // プロフィール（アイコン・自己紹介・飾った実績）。どれもなければ、アイコンとニックネームだけ
-      profileBox.appendChild(profileCard({ publicId, nickname: data.nickname, bio: data.bio, showcase: data.showcase, avatarAt: data.avatarAt || 0 }, false));
+      profileBox.appendChild(profileCard({
+        publicId, nickname: data.nickname, bio: data.bio, showcase: data.showcase, avatarAt: data.avatarAt || 0,
+        followers: data.followers || 0, following: data.following || 0,
+      }, false));
+      publicFollowCounts = { followers: data.followers || 0, following: data.following || 0 };
     }
     if (isBlocked(publicId)) {
       status.textContent = 'ブロックしているアカウントです。図鑑は表示していません。';
@@ -2961,11 +2972,14 @@ async function setBlock(publicId, nickname, block) {
     showToast('ブロックするには、ログインしてください（プロフィールから）');
     return false;
   }
-  if (block && !window.confirm(`「${nickname}」さんをブロックしますか？\n・この人の投稿や図鑑が、あなたの画面に出なくなります\n・この人は、あなたの投稿にいいね！できなくなります\n・相手には知らされません`)) return false;
+  if (block && !window.confirm(`「${nickname}」さんをブロックしますか？\n・この人の投稿や図鑑が、あなたの画面に出なくなります\n・この人は、あなたの投稿にいいね！できなくなります\n・おたがいのフォローが外れます\n・相手には知らされません`)) return false;
   try {
     await callMy('my/block', { publicId, block });
     if (block) {
       blockedUsers.set(publicId, nickname);
+      followChanges += 1;
+      followingIds.delete(publicId); // フォローも外れる（サーバーでも、おたがいに外している）
+      renderFollowingList();
       document.querySelectorAll(`[data-user="${publicId}"]`).forEach((el) => el.remove()); // 「みんな」から消す
     } else {
       blockedUsers.delete(publicId);
@@ -3012,6 +3026,16 @@ function renderPublicActions(publicId, nickname) {
   box.innerHTML = '';
   if (cloud.me && cloud.me.publicId === publicId) return;
   const row = makeElement('div', 'button-row');
+  // フォロー（ブロックしている人はフォローしない）
+  if (!isBlocked(publicId)) {
+    const followRow = makeElement('div', 'button-row follow-row');
+    followRow.appendChild(followButton(publicId, nickname, (followers) => {
+      publicFollowCounts.followers = followers;
+      const line = document.querySelector('#public-profile .follow-count');
+      if (line) line.textContent = `フォロワー ${followers}人・フォロー中 ${publicFollowCounts.following}人`;
+    }));
+    box.appendChild(followRow);
+  }
   const block = makeElement('button', 'small-button', isBlocked(publicId) ? 'ブロックを解除' : 'ブロック');
   block.addEventListener('click', async () => {
     const done = await setBlock(publicId, nickname, !isBlocked(publicId));
@@ -3192,7 +3216,8 @@ async function openPost(entryId, summary, fromScreen) {
   reportForm.querySelector('button[type=submit]').disabled = false; // 前の投稿を通報したあとでも、次の投稿は通報できるように
   reportOpen.hidden = false;
   reportStatus.textContent = '';
-  renderPost(summary);
+  if (summary.name) renderPost(summary);
+  else { postContent.innerHTML = ''; postContent.appendChild(makeElement('p', 'hint', '読み込み中…')); } // シェアのリンクから来たとき
   showScreen('screen-post');
   window.scrollTo(0, 0);
   try {
@@ -3222,7 +3247,9 @@ function renderPost(record) {
   const postTag = replicaTag(record.kind);
   if (postTag) postContent.lastChild.appendChild(postTag);
   if (record.caption) postContent.appendChild(makeElement('p', 'post-caption', record.caption)); // ひとこと
-  postContent.appendChild(likeButton(record));
+  const actions = makeElement('div', 'post-actions');
+  actions.append(likeButton(record), shareButton(record));
+  postContent.appendChild(actions);
   const rarityLine = makeElement('p', 'rarity-line');
   postContent.appendChild(rarityLine);
   showRarityLine(rarityLine, recordKey(record));
@@ -3255,7 +3282,10 @@ function renderPost(record) {
   if (cloudReady()) loadLiked([record.id]);
 }
 
-document.getElementById('post-back').addEventListener('click', () => showScreen(postReturnScreen));
+document.getElementById('post-back').addEventListener('click', () => {
+  if (postReturnScreen === 'screen-feed' && !feed.started && feed.mode !== 'ranking') loadFeed(true); // シェアのリンクから来たとき
+  showScreen(postReturnScreen);
+});
 reportOpen.addEventListener('click', () => {
   reportForm.hidden = false;
   reportOpen.hidden = true;
@@ -3303,7 +3333,7 @@ function timeAgo(ms) {
 // ===== みんなの投稿（新しい順。下までスクロールすると続きを読み込む）=====
 const feedList = document.getElementById('feed-list');
 const feedStatus = document.getElementById('feed-status');
-const feed = { next: '', loading: false, started: false, done: false };
+const feed = { next: '', loading: false, started: false, done: false, mode: 'all', stale: false }; // mode：all（新着）・following（フォロー中）・ranking
 
 async function loadFeed(reset) {
   if (feed.loading) return;
@@ -3313,21 +3343,40 @@ async function loadFeed(reset) {
     feedList.innerHTML = '';
   }
   if (feed.done) return;
+  if (feed.mode === 'following' && !cloudReady()) {
+    feedStatus.textContent = 'ログインすると、フォローしている人の投稿だけを見られます（プロフィールから）。';
+    feed.done = true;
+    return;
+  }
   feed.loading = true;
   feed.started = true;
+  feed.stale = false;
+  const mode = feed.mode;
   feedStatus.textContent = '読み込み中…';
   try {
-    const url = new URL('feed', WORKER_URL);
-    if (feed.next) url.searchParams.set('before', feed.next);
-    const response = await fetch(url);
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    let data;
+    if (mode === 'following') {
+      data = await callMy('my/feed-following', { before: feed.next || '' });
+    } else {
+      const url = new URL('feed', WORKER_URL);
+      if (feed.next) url.searchParams.set('before', feed.next);
+      const response = await fetch(url);
+      data = await response.json().catch(() => null);
+      if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    }
+    if (mode !== feed.mode) return; // 待っている間に切り替えた
     data.items.filter((item) => !isBlocked(item.publicId)).forEach((item) => feedList.appendChild(makeFeedCard(item)));
     fillRarity(feedList);
     if (cloudReady()) loadLiked(data.items.map((item) => item.id)); // 自分が押したものはハートを塗る
     feed.next = data.next;
     feed.done = !data.next;
-    if (feedList.children.length === 0) feedStatus.textContent = 'まだ投稿がありません。図鑑から車を公開してみましょう（選んだ時間のあとに、ここに出ます）。';
+    if (feedList.children.length === 0) {
+      feedStatus.textContent = mode === 'following'
+        ? (followingIds.size === 0
+          ? 'まだ誰もフォローしていません。気に入った人の図鑑を開いて「フォローする」を押してみましょう。'
+          : 'フォローしている人の投稿は、まだありません。')
+        : 'まだ投稿がありません。図鑑から車を公開してみましょう（選んだ時間のあとに、ここに出ます）。';
+    }
     else feedStatus.textContent = feed.done ? 'ここまでです' : '';
   } catch (error) {
     feedStatus.textContent = `読み込めませんでした：${error.message}`;
@@ -3367,9 +3416,13 @@ function makeFeedCard(item) {
 }
 
 document.querySelector('.tab[data-screen="screen-feed"]').addEventListener('click', () => {
-  if (!feed.started) loadFeed(true);
+  if (feed.mode === 'ranking') loadRanking(false);
+  else if (!feed.started || feed.stale) loadFeed(true);
 });
-document.getElementById('feed-reload').addEventListener('click', () => loadFeed(true));
+document.getElementById('feed-reload').addEventListener('click', () => {
+  if (feed.mode === 'ranking') loadRanking(true);
+  else loadFeed(true);
+});
 if ('IntersectionObserver' in window) {
   new IntersectionObserver((items) => {
     const visible = items.some((i) => i.isIntersecting);
@@ -3377,6 +3430,352 @@ if ('IntersectionObserver' in window) {
     if (visible && onFeed && feed.started && !feed.done) loadFeed(false);
   }, { rootMargin: '400px' }).observe(feedStatus);
 }
+
+// ===== フォロー（v0.32〜）=====
+// フォローしている人は、サーバーから一覧をもらって、この端末で覚えておく（ボタンの形を決めるため）
+const followingIds = new Map(); // 公開ID → { nickname, avatarAt }
+let followingLoaded = false;
+let followChanges = 0; // 一覧を読んでいる間に、フォローやブロックをしたら、古い一覧で上書きしないため
+async function loadFollowing() {
+  if (!cloudReady()) { followingIds.clear(); followingLoaded = false; paintFollowButtons(); return; }
+  const startedAt = followChanges;
+  try {
+    const data = await callMy('my/following', {});
+    if (startedAt !== followChanges) return;
+    followingIds.clear();
+    data.following.forEach((u) => followingIds.set(u.publicId, u));
+    followingLoaded = true;
+    paintFollowButtons();
+    renderFollowingList();
+  } catch {
+    // 通信できないときは、前の一覧のまま
+  }
+}
+// 画面にあるフォローのボタンを、今の状態に合わせて描き直す
+function paintFollowButtons() {
+  document.querySelectorAll('.follow-button[data-follow]').forEach((button) => {
+    const on = isFollowing(button.dataset.follow);
+    button.textContent = on ? 'フォロー中' : 'フォローする';
+    button.classList.toggle('is-following', on);
+    button.setAttribute('aria-pressed', String(on));
+  });
+}
+const isFollowing = (publicId) => followingIds.has(publicId);
+
+// フォローする・やめる。答えは相手のフォロワーの数（失敗したら null）
+async function setFollow(publicId, nickname, follow) {
+  if (!cloudReady()) {
+    showToast('フォローするには、ログインしてください（プロフィールから）');
+    return null;
+  }
+  try {
+    followChanges += 1;
+    const data = await callMy('my/follow', { publicId, follow });
+    followChanges += 1;
+    if (follow) followingIds.set(publicId, { publicId, nickname }); else followingIds.delete(publicId);
+    paintFollowButtons();
+    showToast(follow ? `${nickname}さんをフォローしました` : `${nickname}さんのフォローをやめました`);
+    if (feed.mode === 'following') feed.stale = true; // フォロー中の投稿は、次に開いたときに読み直す
+    renderFollowingList();
+    return data.followers;
+  } catch (error) {
+    showToast(`できませんでした：${error.message}`);
+    return null;
+  }
+}
+
+function followButton(publicId, nickname, onChange) {
+  const button = makeElement('button', 'small-button follow-button');
+  button.dataset.follow = publicId;
+  const paint = () => {
+    const on = isFollowing(publicId);
+    button.textContent = on ? 'フォロー中' : 'フォローする';
+    button.classList.toggle('is-following', on);
+    button.setAttribute('aria-pressed', String(on));
+  };
+  paint();
+  button.addEventListener('click', async () => {
+    const on = isFollowing(publicId);
+    if (on && !window.confirm(`${nickname}さんのフォローをやめますか？`)) return;
+    button.disabled = true;
+    const followers = await setFollow(publicId, nickname, !on);
+    button.disabled = false;
+    paint();
+    if (followers !== null && onChange) onChange(followers);
+  });
+  return button;
+}
+
+// プロフィールタブの「フォロー中の人」（開け閉めできる一覧）
+function renderFollowingList() {
+  const box = document.getElementById('following-box');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!cloudReady() || !followingLoaded) return;
+  const details = makeElement('details', 'following-details');
+  details.appendChild(makeElement('summary', '', `フォロー中の人（${followingIds.size}人）`));
+  if (followingIds.size === 0) {
+    details.appendChild(makeElement('p', 'hint', 'まだ誰もフォローしていません。気に入った人の図鑑を開いて「フォローする」を押すと、「みんな」の「フォロー中」にその人の投稿が並びます。'));
+  } else {
+    const ul = makeElement('ul', 'user-list');
+    followingIds.forEach((u, publicId) => {
+      const li = makeElement('li', 'user-row');
+      li.appendChild(avatarNode(publicId, u.avatarAt || 0, u.nickname, 'small'));
+      li.appendChild(userLinkTo(publicId, u.nickname, 'screen-account'));
+      ul.appendChild(li);
+    });
+    details.appendChild(ul);
+  }
+  box.appendChild(details);
+}
+
+// ===== 「みんな」の切り替え：新着・フォロー中・今週のランキング（v0.32〜）=====
+function setFeedMode(mode) {
+  feed.mode = mode;
+  document.querySelectorAll('.feed-mode').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  document.getElementById('feed-area').hidden = mode === 'ranking';
+  document.getElementById('ranking-area').hidden = mode !== 'ranking';
+  document.getElementById('feed-hint').textContent = mode === 'following'
+    ? 'フォローしている人の投稿が、新しい順に並びます。'
+    : '公開した人が選んだ時間のあとに、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。';
+  if (mode === 'ranking') loadRanking(false);
+  else { feed.loading = false; loadFeed(true); } // 読み込み中の古い方は、切り替えに気づいて止まる
+}
+document.querySelectorAll('.feed-mode').forEach((b) => b.addEventListener('click', () => setFeedMode(b.dataset.mode)));
+
+// ----- 今週のランキング -----
+const ranking = { data: null, at: 0 };
+async function loadRanking(force) {
+  const area = document.getElementById('ranking-list');
+  const status = document.getElementById('ranking-status');
+  if (!force && ranking.data && Date.now() - ranking.at < 5 * 60 * 1000) { renderRanking(); return; }
+  status.textContent = '読み込み中…';
+  try {
+    const response = await fetch(new URL('ranking', WORKER_URL));
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
+    ranking.data = data;
+    ranking.at = Date.now();
+    status.textContent = '';
+    renderRanking();
+  } catch (error) {
+    area.innerHTML = '';
+    status.textContent = `読み込めませんでした：${error.message}`;
+  }
+}
+
+function renderRanking() {
+  const area = document.getElementById('ranking-list');
+  const data = ranking.data;
+  area.innerHTML = '';
+  if (!data) return;
+  const notBlocked = (item) => !isBlocked(item.publicId);
+  const section = (title, note) => {
+    const box = makeElement('section', 'ranking-section');
+    box.appendChild(makeElement('h3', 'section-title', title));
+    if (note) box.appendChild(makeElement('p', 'hint small', note));
+    area.appendChild(box);
+    return box;
+  };
+  // 投稿の行（順位・写真・車名・ひとこと・持ち主・右の数字）
+  const postRow = (item, rank, right) => {
+    const li = makeElement('li', 'rank-row');
+    li.appendChild(makeElement('span', `rank-no${rank <= 3 ? ` is-top${rank}` : ''}`, String(rank)));
+    const img = document.createElement('img');
+    img.className = 'rank-photo';
+    img.alt = '';
+    img.loading = 'lazy';
+    img.src = photoUrlOf(item.id);
+    li.appendChild(img);
+    const text = makeElement('div', 'rank-text');
+    text.appendChild(makeElement('p', 'rank-name', fullName(item.maker, item.name)));
+    if (item.caption) text.appendChild(makeElement('p', 'rank-caption', item.caption));
+    text.appendChild(makeElement('p', 'rank-user', `${item.nickname}さん`));
+    li.appendChild(text);
+    li.appendChild(makeElement('span', 'rank-value', right));
+    li.addEventListener('click', () => openPost(item.id, item, 'screen-feed'));
+    return li;
+  };
+  const days = data.days || 7;
+  // いいね！
+  const likeBox = section('♥ 今週いいね！が多い車', `この${days}日間に、ほかの人から付いたいいね！の数で並べています（自分のいいね！は数えません）。`);
+  const likes = data.likes.filter(notBlocked);
+  if (likes.length === 0) likeBox.appendChild(makeElement('p', 'hint', 'まだありません。気に入った投稿に、いいね！してみましょう。'));
+  else {
+    const ul = makeElement('ul', 'rank-list');
+    likes.forEach((item, i) => ul.appendChild(postRow(item, i + 1, `♥ ${item.weekLikes}`)));
+    likeBox.appendChild(ul);
+  }
+  // 激レア
+  const rareBox = section('★ 今週見つかった激レア車', `この${days}日間に公開された車のうち、その車種を公開している人が3人以下のものです。`);
+  if (!data.rarityReady) {
+    rareBox.appendChild(makeElement('p', 'hint', `「みんな」に公開している人が${data.minUsers}人以上になると出ます。`));
+  } else {
+    const rare = data.rare.filter(notBlocked);
+    if (rare.length === 0) rareBox.appendChild(makeElement('p', 'hint', '今週はまだ見つかっていません。'));
+    else {
+      const ul = makeElement('ul', 'rank-list');
+      rare.forEach((item, i) => {
+        const [, stars, label] = RARITY_LEVELS.find(([max]) => item.owners <= max);
+        ul.appendChild(postRow(item, i + 1, `${'★'.repeat(stars)} ${label}`));
+      });
+      rareBox.appendChild(ul);
+    }
+  }
+  // たくさん見つけた人
+  const hunterBox = section('📷 今週たくさん見つけた人', `この${days}日間に公開した車の数です。`);
+  const hunters = data.hunters.filter(notBlocked);
+  if (hunters.length === 0) hunterBox.appendChild(makeElement('p', 'hint', 'まだいません。'));
+  else {
+    const ul = makeElement('ul', 'rank-list');
+    hunters.forEach((u, i) => {
+      const li = makeElement('li', 'rank-row is-user');
+      li.appendChild(makeElement('span', `rank-no${i < 3 ? ` is-top${i + 1}` : ''}`, String(i + 1)));
+      li.appendChild(avatarNode(u.publicId, u.avatarAt || 0, u.nickname));
+      li.appendChild(makeElement('p', 'rank-name rank-text', `${u.nickname}さん`));
+      li.appendChild(makeElement('span', 'rank-value', `${u.count}台`));
+      li.addEventListener('click', () => showPublicZukan(u.publicId, 'screen-feed'));
+      ul.appendChild(li);
+    });
+    hunterBox.appendChild(ul);
+  }
+  area.appendChild(makeElement('p', 'hint small', '5分ごとに新しくなります。'));
+}
+
+// ===== 投稿のシェア（v0.32〜）=====
+// 写真・車名・レア度・ひとことを、1200×1200 の1枚の画像にまとめる。
+// スマホの「共有」が使えればそれで送る。使えなければ、画像の保存・X・LINE・リンクのコピーを選べる画面を出す
+const postLink = (id) => new URL(`${location.pathname}?p=${encodeURIComponent(id)}`, location.origin).toString();
+
+async function makeShareImage(record) {
+  const W = 1200;
+  const H = 1200;
+  const PHOTO_H = 840;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#111418';
+  ctx.fillRect(0, 0, W, H);
+  // 写真（まん中を、枠いっぱいに切り抜く）
+  const img = await new Promise((resolve, reject) => {
+    const i = new Image();
+    i.crossOrigin = 'anonymous'; // サーバーの写真を、画像として書き出せるようにする
+    i.onload = () => resolve(i);
+    i.onerror = () => reject(new Error('写真を読み込めませんでした'));
+    i.src = photoUrlOf(record.id);
+  });
+  const scale = Math.max(W / img.width, PHOTO_H / img.height);
+  const sw = W / scale;
+  const sh = PHOTO_H / scale;
+  ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, W, PHOTO_H);
+  // 写真の下に赤い線
+  ctx.fillStyle = '#e63946';
+  ctx.fillRect(0, PHOTO_H, W, 6);
+  const sans = getComputedStyle(document.body).fontFamily;
+  const serif = '"Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif';
+  const fit = (text, max, size, weight, family) => {
+    let s = size;
+    do { ctx.font = `${weight} ${s}px ${family}`; s -= 2; } while (ctx.measureText(text).width > max && s > 20);
+  };
+  const pad = 56;
+  ctx.textBaseline = 'alphabetic';
+  // 車名
+  const name = fullName(record.maker, record.name);
+  ctx.fillStyle = '#f2f2f2';
+  fit(name, W - pad * 2 - 260, 64, 'bold', sans);
+  ctx.fillText(name, pad, PHOTO_H + 100);
+  // レア度（分かるときだけ）とひとこと
+  let y = PHOTO_H + 160;
+  const info = rarityInfo(recordKey(record));
+  if (info && !info.pending) {
+    ctx.fillStyle = '#d9b85c';
+    ctx.font = `bold 40px ${sans}`;
+    ctx.fillText(`${starText(info.stars)}  ${info.label}`, pad, y);
+    y += 62;
+  }
+  if (record.caption) {
+    ctx.fillStyle = '#c9d1d9';
+    fit(`「${record.caption}」`, W - pad * 2 - 260, 34, 'normal', sans);
+    ctx.fillText(`「${record.caption}」`, pad, y);
+  }
+  // 右下に「車図鑑」（車だけ赤く大きく）と、見つけた人
+  ctx.textAlign = 'right';
+  ctx.font = `800 64px ${serif}`;
+  const zw = ctx.measureText('図鑑').width;
+  ctx.fillStyle = '#f2f2f2';
+  ctx.fillText('図鑑', W - pad, H - 64);
+  ctx.fillStyle = '#e63946';
+  ctx.font = `800 82px ${serif}`;
+  ctx.fillText('車', W - pad - zw - 4, H - 64);
+  ctx.fillStyle = '#8b949e';
+  ctx.textAlign = 'left';
+  fit(`${record.nickname || '名無しの車好き'}さんが見つけた`, 600, 30, 'normal', sans);
+  ctx.fillText(`${record.nickname || '名無しの車好き'}さんが見つけた`, pad, H - 64);
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('画像を作れませんでした'))), 'image/jpeg', 0.9));
+}
+
+const shareDialog = document.getElementById('share-dialog');
+let shareUrlObject = '';
+async function shareRecord(record) {
+  const text = `${fullName(record.maker, record.name)}を見つけた！ #車図鑑`;
+  const url = postLink(record.id);
+  shareDialog.hidden = false;
+  document.body.classList.add('has-dialog');
+  const preview = document.getElementById('share-preview');
+  const status = document.getElementById('share-status');
+  preview.removeAttribute('src');
+  status.textContent = '画像を作っています…';
+  document.getElementById('share-buttons').hidden = true;
+  try {
+    await loadRarity([recordKey(record)]).catch(() => {});
+    const blob = await makeShareImage(record);
+    if (shareUrlObject) URL.revokeObjectURL(shareUrlObject);
+    shareUrlObject = URL.createObjectURL(blob);
+    preview.src = shareUrlObject;
+    status.textContent = '';
+    const file = new File([blob], 'kuruma-zukan.jpg', { type: 'image/jpeg' });
+    const native = document.getElementById('share-native');
+    const canFiles = Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
+    native.hidden = !canFiles;
+    native.onclick = async () => {
+      try { await navigator.share({ files: [file], text: `${text}\n${url}` }); } catch { /* やめたときは何もしない */ }
+    };
+    const save = document.getElementById('share-save');
+    save.href = shareUrlObject;
+    save.download = 'kuruma-zukan.jpg';
+    document.getElementById('share-x').href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
+    document.getElementById('share-line').href = `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(url)}`;
+    document.getElementById('share-copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(url); showToast('リンクをコピーしました'); } catch { window.prompt('このリンクをコピーしてください', url); }
+    };
+    document.getElementById('share-buttons').hidden = false;
+  } catch (error) {
+    status.textContent = `画像を作れませんでした：${error.message}`;
+  }
+}
+function closeShare() {
+  shareDialog.hidden = true;
+  document.body.classList.remove('has-dialog');
+}
+document.getElementById('share-close').addEventListener('click', closeShare);
+shareDialog.addEventListener('click', (event) => { if (event.target === shareDialog) closeShare(); });
+
+function shareButton(record) {
+  const button = makeElement('button', 'small-button share-button', 'シェア');
+  button.type = 'button';
+  button.addEventListener('click', (event) => { event.stopPropagation(); shareRecord(record); });
+  return button;
+}
+
+// アドレスに ?p=投稿の番号 が付いているとき（シェアしたリンク）は、その投稿を開く
+const viewPostId = new URLSearchParams(location.search).get('p');
+if (viewPostId && !viewUserId) openPost(viewPostId, { id: viewPostId }, 'screen-feed');
+
 
 // ===== 実績バッジ =====
 // この端末の図鑑から数える（サーバーは使わない）。一度達成したら、記録を消しても達成のまま
@@ -3947,11 +4346,15 @@ function showcaseRow(ids) {
 }
 
 // プロフィールのカード（自分のプロフィールタブと、ほかの人の公開図鑑の上に出す）
-function profileCard({ publicId, nickname, bio, showcase, avatarAt }, own) {
+function profileCard({ publicId, nickname, bio, showcase, avatarAt, followers, following }, own) {
   const card = makeElement('div', 'profile-card');
   const head = makeElement('div', 'profile-head');
   head.appendChild(avatarNode(publicId, avatarAt, nickname, 'large'));
-  head.appendChild(makeElement('p', 'profile-name', nickname || '名無しの車好き'));
+  const names = makeElement('div', 'profile-names');
+  names.appendChild(makeElement('p', 'profile-name', nickname || '名無しの車好き'));
+  // フォロワー・フォロー中（自分のカードは、あとで fillFollowCounts が入れる）
+  names.appendChild(makeElement('p', 'follow-count', followers === undefined ? '' : `フォロワー ${followers}人・フォロー中 ${following || 0}人`));
+  head.appendChild(names);
   card.appendChild(head);
   if (bio) card.appendChild(makeElement('p', 'profile-bio', bio));
   const row = showcaseRow(showcase);
@@ -3976,6 +4379,17 @@ function renderProfileCard() {
     return;
   }
   box.appendChild(profileCard(me, true));
+  fillFollowCounts(box, me.publicId);
+  renderFollowingList();
+}
+// フォロワー・フォロー中の人数（公開図鑑の答えに入っている）
+async function fillFollowCounts(box, publicId) {
+  try {
+    const response = await fetch(new URL(`u/${encodeURIComponent(publicId)}`, WORKER_URL));
+    const data = await response.json();
+    const line = box.querySelector('.follow-count');
+    if (line && response.ok) line.textContent = `フォロワー ${data.followers || 0}人・フォロー中 ${data.following || 0}人`;
+  } catch { /* 出せないときは空のまま */ }
 }
 
 // ----- プロフィールの編集画面 -----
@@ -4355,7 +4769,7 @@ feedbackForm.addEventListener('submit', async (event) => {
 });
 
 // 初めて開いたとき（他の人の図鑑のリンクから来たときは、まずその図鑑を見せる）
-if (!readStore(TUTORIAL_KEY, false) && !viewUserId) openTutorial();
+if (!readStore(TUTORIAL_KEY, false) && !viewUserId && !viewPostId) openTutorial();
 
 // 最初の表示
 updateHeaderButton();
