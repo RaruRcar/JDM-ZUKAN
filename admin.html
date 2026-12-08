@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>管理｜車図鑑</title>
-  <link rel="stylesheet" href="style.css?v=0.22">
+  <link rel="stylesheet" href="style.css?v=0.30">
 </head>
 <body>
   <header class="app-header is-plain">
@@ -228,7 +228,17 @@
         const card = el('div', 'admin-card');
         card.appendChild(el('h3', '', r.exists ? `ニックネーム：${r.nickname}` : `アカウントはすでにありません（${r.publicId}）`));
         if (r.exists) {
-          card.appendChild(el('p', 'hint', `公開ID ${r.publicId} ／ ${r.nameHidden ? 'ニックネームを隠し中' : 'ニックネーム表示中'} ／ ${r.banned ? '利用停止中' : '利用中'}`));
+          card.appendChild(el('p', 'hint', `公開ID ${r.publicId} ／ ${r.nameHidden ? 'ニックネーム・自己紹介・アイコンを隠し中' : '表示中'} ／ ${r.banned ? '利用停止中' : '利用中'}`));
+          // プロフィール（v0.30〜）：アイコンと自己紹介も確かめる
+          if (r.hasAvatar) {
+            const img = el('img', 'admin-avatar');
+            img.alt = 'アイコン';
+            callAdmin('admin/avatar', { publicId: r.publicId }, true)
+              .then((blob) => { img.src = URL.createObjectURL(blob); })
+              .catch(() => { img.alt = 'アイコンを読み込めませんでした'; });
+            card.appendChild(img);
+          }
+          card.appendChild(el('p', '', r.bio ? `自己紹介：${r.bio}` : '自己紹介：（なし）'));
           const open = el('a', '', '公開図鑑を見る');
           open.href = `./?u=${r.publicId}`;
           open.target = '_blank';
@@ -252,9 +262,10 @@
           });
           row.appendChild(button);
         };
-        add('問題なし（名前を戻す）', 'user-restore', 'is-primary', 'ニックネームを表示に戻し、通報の記録を消します。よろしいですか？');
+        add('問題なし（表示に戻す）', 'user-restore', 'is-primary', 'ニックネーム・自己紹介・アイコンを表示に戻し、通報の記録を消します。よろしいですか？');
         if (r.exists) {
           add('名前を「名無しの車好き」に変える', 'user-rename', '', 'ニックネームを「名無しの車好き」に変えて、通報の記録を消します。よろしいですか？');
+          add('自己紹介・アイコンを消す', 'user-clear-profile', '', '自己紹介・アイコン・飾った実績を消して表示に戻し、通報の記録を消します（ニックネームはそのまま）。よろしいですか？');
           add('この人を利用停止', 'user-ban', 'danger', 'この人の公開を停止し、公開中の投稿を全部非公開にします。よろしいですか？');
         }
         card.appendChild(row);

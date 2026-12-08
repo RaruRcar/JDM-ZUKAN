@@ -4,11 +4,13 @@
 //   ・POST /spec       … 車名から、図鑑ページ用の表（性能・特徴など）を作る
 // アカウントの機能（ログインが必要。D1 の DB に文字、KV の PUBLIC に写真を保存する）：
 //   ・POST /me, /me/nickname          … 自分の情報、ニックネームの変更
+//   ・POST /my/profile                 … プロフィール（ニックネーム・自己紹介・アイコン・飾る実績）を変える
 //   ・POST /my/list, /my/save, /my/photo, /my/delete … 図鑑の保存（バックアップと別のスマホへの復元）
 //   ・POST /my/publish, /my/unpublish  … 公開する／やめる
 //   ・POST /my/delete-account          … アカウントのデータを全部消す
 // 誰でも使える機能：
 //   ・GET  /feed, /u/公開ID, /e/記録ID, /photo/記録ID … みんなの投稿・その人の図鑑・1台分・写真
+//   ・GET  /avatar/公開ID              … プロフィールのアイコン
 //   ・POST /report, /contact           … 通報・お問い合わせ
 // 管理者だけの機能（ADMIN_TOKEN という秘密の合言葉が必要）：
 //   ・POST /admin/list, /admin/photo, /admin/action
@@ -231,7 +233,7 @@ export default {
     if (request.method === 'GET') {
       const routes = {
         u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry,
-        search: handleSearch, rarity: handleRarity, same: handleSameModel,
+        search: handleSearch, rarity: handleRarity, same: handleSameModel, avatar: handlePublicAvatar,
       };
       const first = url.pathname.split('/')[1];
       if (url.pathname === '/feed' || routes[first]) {
@@ -256,7 +258,7 @@ export default {
     // ログインしなくても使える機能（通報・お問い合わせ・管理者）
     const openRoutes = {
       '/report': handleReport, '/report-user': handleReportUser, '/contact': handleContact, '/error': handleError,
-      '/admin/list': handleAdminList, '/admin/photo': handleAdminPhoto, '/admin/action': handleAdminAction,
+      '/admin/list': handleAdminList, '/admin/photo': handleAdminPhoto, '/admin/avatar': handleAdminAvatar, '/admin/action': handleAdminAction,
     };
     if (openRoutes[path]) {
       const missing = missingSetup(env, cors, false);
@@ -267,7 +269,7 @@ export default {
 
     // ログインが必要な機能（アカウントと図鑑の保存・公開）
     const userRoutes = {
-      '/me': handleMe, '/me/nickname': handleNickname,
+      '/me': handleMe, '/me/nickname': handleNickname, '/my/profile': handleProfile,
       '/my/list': handleMyList, '/my/save': handleMySave, '/my/photo': handleMyPhoto, '/my/delete': handleMyDelete,
       '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/reschedule': handleMyReschedule,
       '/my/like': handleMyLike, '/my/liked': handleMyLiked, '/my/block': handleMyBlock, '/my/blocks': handleMyBlocks,
@@ -451,8 +453,9 @@ const MAX_BLOCKS = 500;                          // 1人がブロックできる
 const DEFAULT_NICKNAME = '名無しの車好き';
 const HIDDEN_NICKNAME = '（確認中のアカウント）';  // ニックネームが通報されて、運営者が確認するまでの表示
 // アカウントの通報の理由。name は個人情報のおそれがあるので、1人の通報でニックネームをすぐ隠す
+// （v0.30〜）name は、ニックネームだけでなく自己紹介・アイコンもまとめて隠す
 const USER_REPORT_REASONS = {
-  name: 'ニックネームが不適切（悪口・本名・連絡先など）',
+  name: 'ニックネーム・自己紹介・アイコンが不適切（悪口・本名・連絡先・顔写真など）',
   harass: '嫌がらせ・つきまとい',
   impersonate: 'なりすまし',
   spam: '宣伝・荒らし',
@@ -461,6 +464,12 @@ const USER_REPORT_REASONS = {
 // ニックネームに使えない言葉（悪口の一部と、運営者になりすませる言葉）。完全には防げないので、通報と組み合わせる
 const NG_NICKNAME_WORDS = ['死ね', '殺す', 'ころす', 'fuck', 'shit', 'セックス', 'ちんこ', 'まんこ',
   '運営', 'うんえい', '公式', '管理者', '車図鑑'];
+// ----- プロフィール（v0.30〜）-----
+const BIO_MAX = 160;                          // 自己紹介の文字数の上限
+const MAX_SHOWCASE = 3;                       // プロフィールに飾れる実績の数
+const SHOWCASE_ID = /^[a-z0-9]{1,24}$/;       // 実績の名前（アプリの BADGES の id）の形
+const MAX_AVATAR_BYTES = 60 * 1024;           // アイコンの画像の大きさの上限（アプリで192×192に縮めるので、ふつうは20KB前後）
+const AVATAR_PER_DAY = 10;                    // 1人が1日にアイコンを変えられる回数
 const MAX_ENTRIES_PER_USER = 300;             // 1人が保存できる最大の台数（無料枠を守るため）
 const UPLOAD_PER_DAY = 100;                    // 1人が1日に保存できる回数
 const PUBLISH_PER_DAY = 30;                    // 1人が1日に公開できる回数
@@ -577,6 +586,25 @@ async function photosPaused(env) {
   return (await photoTotal(env)) + MAX_PHOTO_BYTES > photoLimit(env);
 }
 
+// ----- プロフィールのアイコン -----
+// 写真と同じ置き場所（R2、なければ KV）に「avatar:利用者ID」で置く。小さいので、写真の合計（自動ストップ）には数えない
+const avatarKey = (uid) => `avatar:${uid}`;
+async function putAvatar(env, uid, bytes) {
+  if (env.PHOTOS) await env.PHOTOS.put(avatarKey(uid), bytes, PHOTO_META);
+  else await env.PUBLIC.put(avatarKey(uid), bytes);
+}
+async function getAvatar(env, uid) {
+  if (env.PHOTOS) {
+    const object = await env.PHOTOS.get(avatarKey(uid));
+    if (object) return object.arrayBuffer();
+  }
+  return env.PUBLIC.get(avatarKey(uid), 'arrayBuffer');
+}
+async function deleteAvatar(env, uid) {
+  if (env.PHOTOS) await env.PHOTOS.delete(avatarKey(uid));
+  await env.PUBLIC.delete(avatarKey(uid));
+}
+
 // 消すときは、両方から消す（KV に古い写しが残らないように）
 async function deletePhoto(env, entryId) {
   if (env.PHOTOS) await env.PHOTOS.delete(photoKey(entryId));
@@ -628,6 +656,9 @@ const ADDED_COLUMNS = [
   'ALTER TABLE users ADD COLUMN name_hidden INTEGER NOT NULL DEFAULT 0',  // ニックネームを確認中で隠している（v0.22〜）
   'ALTER TABLE entries ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0', // 写真の大きさ（v0.24〜。0 は記録していない前の写真）
   "ALTER TABLE contacts ADD COLUMN kind TEXT NOT NULL DEFAULT ''",          // 意見の種類（v0.29〜。空ならふつうのお問い合わせ）
+  "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''",              // 自己紹介（v0.30〜）
+  "ALTER TABLE users ADD COLUMN showcase TEXT NOT NULL DEFAULT '[]'",       // プロフィールに飾る実績の id（v0.30〜。最大3つ）
+  'ALTER TABLE users ADD COLUMN avatar_at INTEGER NOT NULL DEFAULT 0',      // アイコンを変えた時刻（v0.30〜。0 はアイコンなし）
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -809,6 +840,25 @@ function nicknameProblem(name) {
   return null;
 }
 
+// 自己紹介として使えるか（空でもよい）。ニックネームと同じく、連絡先・URL・悪口を入れられないようにする
+// 年式などの数字はよく書くので、電話番号は「10けた以上つながった数字」だけで見る（アプリの app.js にも同じ確認がある）
+function bioProblem(text) {
+  const lower = String(text || '').normalize('NFKC').toLowerCase();
+  const flat = lower.replace(/[\s・._\-()（）]/g, '');
+  if (!flat) return null;
+  if (/[0-9]{10,}/.test(flat)) return '自己紹介に電話番号のような長い数字は書けません';
+  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return '自己紹介にメールアドレスやURLは書けません';
+  if (NG_NICKNAME_WORDS.slice(0, 8).some((word) => flat.includes(word.normalize('NFKC').toLowerCase()))) return '自己紹介に使えない言葉が入っています';
+  return null;
+}
+// 保存してある「飾る実績」を配列にする（壊れていても空にする）
+function parseShowcase(text) {
+  try {
+    const list = JSON.parse(text || '[]');
+    return Array.isArray(list) ? list.filter((id) => SHOWCASE_ID.test(String(id))).slice(0, MAX_SHOWCASE) : [];
+  } catch { return []; }
+}
+
 // POST /me … 自分の情報（なければ作る）。{ nickname } を送ると、初めてのときの名前になる
 async function handleMe(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
@@ -823,6 +873,7 @@ async function handleMe(request, env, cors, me) {
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM entries WHERE uid = ?').bind(me.uid).first('n');
   return json({
     publicId: user.public_id, nickname: user.nickname, banned: !!user.banned, nameHidden: !!user.name_hidden,
+    bio: user.bio || '', showcase: parseShowcase(user.showcase), avatarAt: user.avatar_at || 0,
     photosPaused: await photosPaused(env), // 写真の保存を休止しているか（アプリに知らせを出すため）
     entryCount: count, maxEntries: MAX_ENTRIES_PER_USER,
   }, 200, cors);
@@ -836,6 +887,40 @@ async function handleNickname(request, env, cors, me) {
   if (problem) return json({ error: problem }, 400, cors);
   await env.DB.prepare('UPDATE users SET nickname = ? WHERE uid = ?').bind(nickname, me.uid).run();
   return json({ ok: true, nickname }, 200, cors);
+}
+
+// POST /my/profile { nickname, bio, showcase: [実績のid], avatar: JPEGのbase64 | null（消す） | なし（そのまま） }
+// 飾る実績は、この端末の図鑑から数えた結果をアプリが送ってくる（サーバーでは達成を確かめられない。形だけ確かめる）
+async function handleProfile(request, env, cors, me) {
+  const body = await request.json().catch(() => null);
+  if (!body) return json({ error: '送られてきた内容が読めません' }, 400, cors);
+  const nickname = clip(body.nickname, 20);
+  const nickProblem = nicknameProblem(nickname);
+  if (nickProblem) return json({ error: nickProblem }, 400, cors);
+  const bio = String(body.bio ?? '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, BIO_MAX);
+  const bioIssue = bioProblem(bio);
+  if (bioIssue) return json({ error: bioIssue }, 400, cors);
+  const showcase = [...new Set((Array.isArray(body.showcase) ? body.showcase : []).map(String).filter((id) => SHOWCASE_ID.test(id)))]
+    .slice(0, MAX_SHOWCASE);
+  const user = await env.DB.prepare('SELECT avatar_at FROM users WHERE uid = ?').bind(me.uid).first();
+  if (!user) return json({ error: 'アカウントの情報がまだありません。開き直してください' }, 404, cors);
+  let avatarAt = user.avatar_at || 0;
+  if (body.avatar === null) {
+    await deleteAvatar(env, me.uid);
+    avatarAt = 0;
+  } else if (typeof body.avatar === 'string' && body.avatar) {
+    const limit = await countDaily(env, `avatar:${me.uid}`, AVATAR_PER_DAY);
+    if (!limit.ok) return json({ error: 'アイコンを変えられるのは1日10回までです。明日また試してください' }, 429, cors);
+    let bytes;
+    try { bytes = fromBase64(body.avatar.replace(/^data:image\/jpeg;base64,/, '')); } catch { bytes = null; }
+    if (!bytes || bytes.length < 100 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return json({ error: 'アイコンの画像が読めません（JPEG だけ使えます）' }, 400, cors);
+    if (bytes.length > MAX_AVATAR_BYTES) return json({ error: 'アイコンの画像が大きすぎます' }, 400, cors);
+    await putAvatar(env, me.uid, bytes);
+    avatarAt = Date.now();
+  }
+  await env.DB.prepare('UPDATE users SET nickname = ?, bio = ?, showcase = ?, avatar_at = ? WHERE uid = ?')
+    .bind(nickname, bio, JSON.stringify(showcase), avatarAt, me.uid).run();
+  return json({ ok: true, nickname, bio, showcase, avatarAt }, 200, cors);
 }
 
 // POST /my/list … 自分の図鑑の一覧（写真は含まない）
@@ -1088,6 +1173,7 @@ async function handleMyUnpublish(request, env, cors, me) {
 // Firebase 側のアカウント（メールとパスワード）は、アプリがこのあと消す
 async function handleDeleteAccount(request, env, cors, me) {
   await deleteAllOf(env, me.uid);
+  await deleteAvatar(env, me.uid);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM blocks WHERE uid = ? OR blocked_uid = ?').bind(me.uid, me.uid),
     env.DB.prepare('DELETE FROM user_reports WHERE public_id = (SELECT public_id FROM users WHERE uid = ?)').bind(me.uid),
@@ -1116,8 +1202,10 @@ async function deleteAllOf(env, uid) {
 const VISIBLE = 'e.is_public = 1 AND e.hidden = 0 AND e.publish_at <= ? AND u.banned = 0';
 // ニックネームが通報されて確認中なら、ほかの人には「（確認中のアカウント）」と見せる
 const PUBLIC_NICKNAME = `CASE WHEN u.name_hidden = 1 THEN '${HIDDEN_NICKNAME}' ELSE u.nickname END`;
+// アイコンも、確認中のあいだは見せない（0 は「アイコンなし」）
+const PUBLIC_AVATAR = 'CASE WHEN u.name_hidden = 1 THEN 0 ELSE u.avatar_at END';
 const PUBLIC_COLUMNS = `e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo,
-  e.publish_at AS publishAt, u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, e.model_key AS modelKey,
+  e.publish_at AS publishAt, u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, e.model_key AS modelKey,
   json_extract(e.data, '$.kind') AS kind, json_extract(e.data, '$.base') AS base,
   (SELECT COUNT(*) FROM likes l WHERE l.entry_id = e.id) AS likes`;
 const publicHeaders = { 'Access-Control-Allow-Origin': '*' };
@@ -1142,12 +1230,17 @@ async function handleFeed(url, env) {
 async function handlePublicList(url, env) {
   const publicId = url.pathname.split('/')[2] || '';
   if (!ID_PATTERN.test(publicId)) return json({ error: '図鑑が見つかりません' }, 404, publicHeaders);
-  const user = await env.DB.prepare(`SELECT ${PUBLIC_NICKNAME} AS nickname, u.banned FROM users u WHERE u.public_id = ?`).bind(publicId).first();
+  const user = await env.DB.prepare(`SELECT ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, u.banned, u.name_hidden, u.bio, u.showcase
+    FROM users u WHERE u.public_id = ?`).bind(publicId).first();
   if (!user || user.banned) return json({ error: '図鑑が見つかりません' }, 404, publicHeaders);
+  // プロフィール。確認中のアカウントは、自己紹介と飾った実績も見せない
+  const profile = user.name_hidden
+    ? { bio: '', showcase: [], avatarAt: 0 }
+    : { bio: user.bio || '', showcase: parseShowcase(user.showcase), avatarAt: user.avatarAt || 0 };
   const { results } = await env.DB.prepare(
     `SELECT ${PUBLIC_COLUMNS} FROM entries e JOIN users u ON u.uid = e.uid WHERE u.public_id = ? AND ${VISIBLE} ORDER BY e.publish_at DESC LIMIT 300`,
   ).bind(publicId, Date.now()).all();
-  return json({ nickname: user.nickname, entries: results }, 200, { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
+  return json({ nickname: user.nickname, ...profile, entries: results }, 200, { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
 }
 
 // LIKE で使う文字のうち、特別な意味のある % _ \ をただの文字にする
@@ -1161,7 +1254,7 @@ async function handleSearch(url, env) {
   if (!raw) return json({ users: [], entries: [] }, 200, headers);
   const now = Date.now();
   const users = (await env.DB.prepare(
-    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, COUNT(e.id) AS count FROM users u JOIN entries e ON e.uid = u.uid
+    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, COUNT(e.id) AS count FROM users u JOIN entries e ON e.uid = u.uid
      WHERE ${VISIBLE} AND ((u.name_hidden = 0 AND u.nickname LIKE ? ESCAPE '\\') OR u.public_id = ?) GROUP BY u.uid ORDER BY count DESC LIMIT 20`,
   ).bind(now, likeText(raw), raw.toLowerCase()).all()).results;
   // 車は、空白で区切った言葉（3つまで）が全部入っているものを探す。「nissan」→「日産」のようにメーカー名はそろえる
@@ -1203,7 +1296,7 @@ async function handleSameModel(url, env) {
   const headers = { ...publicHeaders, 'Cache-Control': 'public, max-age=60' };
   if (!key || key.length > 120) return json({ users: [] }, 200, headers);
   const { results } = await env.DB.prepare(
-    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, COUNT(e.id) AS count, MAX(e.publish_at) AS lastAt, MAX(e.id) AS entryId
+    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, COUNT(e.id) AS count, MAX(e.publish_at) AS lastAt, MAX(e.id) AS entryId
      FROM entries e JOIN users u ON u.uid = e.uid
      WHERE ${VISIBLE} AND e.model_key = ? GROUP BY u.uid ORDER BY lastAt DESC LIMIT 50`,
   ).bind(Date.now(), key).all();
@@ -1225,6 +1318,19 @@ async function handlePublicPhoto(url, env) {
   const photo = await getPhoto(env, id);
   if (!photo) return notFound;
   return new Response(photo, { headers: { ...publicHeaders, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=3600' } });
+}
+
+// GET /avatar/公開ID?v=変えた時刻 … プロフィールのアイコン（利用停止・確認中のアカウントは見せない）
+// ?v= が変わると別の住所になるので、長めに覚えさせてよい
+async function handlePublicAvatar(url, env) {
+  const publicId = url.pathname.split('/')[2] || '';
+  const notFound = new Response('Not found', { status: 404, headers: publicHeaders });
+  if (!ID_PATTERN.test(publicId)) return notFound;
+  const user = await env.DB.prepare('SELECT uid, banned, name_hidden, avatar_at FROM users WHERE public_id = ?').bind(publicId).first();
+  if (!user || user.banned || user.name_hidden || !user.avatar_at) return notFound;
+  const image = await getAvatar(env, user.uid);
+  if (!image) return notFound;
+  return new Response(image, { headers: { ...publicHeaders, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' } });
 }
 
 async function loadVisible(env, id) {
@@ -1376,12 +1482,13 @@ async function handleAdminList(request, env, cors) {
   const { results: contacts } = await env.DB.prepare('SELECT * FROM contacts ORDER BY at DESC LIMIT 100').all();
   const { results: errors } = await env.DB.prepare('SELECT * FROM errors ORDER BY last_at DESC LIMIT 100').all();
   const { results: userReports } = await env.DB.prepare(
-    `SELECT r.*, u.nickname, u.name_hidden, u.banned, u.uid FROM user_reports r LEFT JOIN users u ON u.public_id = r.public_id
+    `SELECT r.*, u.nickname, u.name_hidden, u.banned, u.uid, u.bio, u.avatar_at FROM user_reports r LEFT JOIN users u ON u.public_id = r.public_id
      ORDER BY r.last_at DESC LIMIT 100`,
   ).all();
   return json({
     userReports: userReports.map((r) => ({
       publicId: r.public_id, nickname: r.nickname, nameHidden: !!r.name_hidden, banned: !!r.banned, exists: !!r.uid,
+      bio: r.bio || '', hasAvatar: !!r.avatar_at,
       reasons: JSON.parse(r.reasons), reporterCount: JSON.parse(r.reporters).length, comments: JSON.parse(r.comments), lastAt: r.last_at,
     })),
     userReasonNames: USER_REPORT_REASONS,
@@ -1409,6 +1516,17 @@ async function handleAdminPhoto(request, env, cors) {
   const photo = await getPhoto(env, body.entryId);
   if (!photo) return json({ error: '写真がありません' }, 404, cors);
   return new Response(photo, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
+}
+
+// POST /admin/avatar { publicId } … 確認中で隠しているアイコンも見る
+async function handleAdminAvatar(request, env, cors) {
+  const body = await request.json().catch(() => null);
+  if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
+  const publicId = String(body.publicId || '');
+  const user = ID_PATTERN.test(publicId) && await env.DB.prepare('SELECT uid FROM users WHERE public_id = ?').bind(publicId).first();
+  const image = user && await getAvatar(env, user.uid);
+  if (!image) return json({ error: 'アイコンがありません' }, 404, cors);
+  return new Response(image, { headers: { ...cors, 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
 }
 
 // POST /admin/action { action, entryId?, contactId? }
@@ -1463,6 +1581,7 @@ async function handleAdminAction(request, env, cors) {
   //   user-restore … 問題なし。ニックネームを元に戻し、通報の記録を消す
   //   user-rename  … ニックネームを「名無しの車好き」に変えて表示に戻し、通報の記録を消す
   //   user-ban     … 利用停止にして、公開していた記録を全部非公開にする
+  //   user-clear-profile … 自己紹介・アイコン・飾った実績を消して表示に戻し、通報の記録を消す（v0.30〜）
   if (String(action).startsWith('user-')) {
     const publicId = String(body.publicId || '');
     if (!ID_PATTERN.test(publicId)) return json({ error: 'アカウントの番号がおかしいです' }, 400, cors);
@@ -1471,6 +1590,11 @@ async function handleAdminAction(request, env, cors) {
       await env.DB.batch([env.DB.prepare('UPDATE users SET name_hidden = 0 WHERE public_id = ?').bind(publicId), clear]);
     } else if (action === 'user-rename') {
       await env.DB.batch([env.DB.prepare('UPDATE users SET nickname = ?, name_hidden = 0 WHERE public_id = ?').bind(DEFAULT_NICKNAME, publicId), clear]);
+    } else if (action === 'user-clear-profile') {
+      const user = await env.DB.prepare('SELECT uid FROM users WHERE public_id = ?').bind(publicId).first();
+      if (user) await deleteAvatar(env, user.uid);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE users SET bio = '', showcase = '[]', avatar_at = 0, name_hidden = 0 WHERE public_id = ?").bind(publicId), clear]);
     } else if (action === 'user-ban') {
       await env.DB.batch([
         env.DB.prepare('UPDATE users SET banned = 1 WHERE public_id = ?').bind(publicId),

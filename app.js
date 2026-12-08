@@ -33,6 +33,8 @@ const TAB_OF_SCREEN = {
   'screen-detail': 'screen-zukan',
   'screen-public': 'screen-feed',
   'screen-post': 'screen-feed',
+  'screen-notice': 'screen-feed',          // 通知は「みんな」の中に置く（v0.30〜）
+  'screen-profile-edit': 'screen-account', // プロフィールの編集
 };
 
 function showScreen(screenId) {
@@ -2039,16 +2041,18 @@ async function buildNotices() {
   // 実績（この端末で達成したもの。アップデート前から達成していた分は時刻なし）
   const earned = readStore(BADGE_KEY, {});
   BADGES.forEach((badge) => {
-    if (earned[badge.id] > 1) notices.push({ time: earned[badge.id], text: `実績「${badge.name}」を達成しました。`, action: ['実績を見る', 'screen-account'] });
+    if (earned[badge.id] > 1) notices.push({ time: earned[badge.id], text: `実績「${badge.name}」を達成しました。`, action: ['実績を見る', 'screen-badges'] });
   });
   notices.sort((a, b) => b.time - a.time);
   return notices;
 }
 
+// 新しいお知らせがあれば、「みんな」タブと、みんなの画面のベルの両方に赤い点を出す
 async function updateNoticeDot() {
   const seen = readStore(NOTICE_SEEN_KEY, 0);
   const unread = (await buildNotices()).some((n) => n.time > seen && !n.quiet);
   document.getElementById('notice-dot').hidden = !unread;
+  document.getElementById('notice-bell-dot').hidden = !unread;
 }
 
 async function renderNotices() {
@@ -2063,7 +2067,7 @@ async function renderNotices() {
     if (notice.time > 0) li.appendChild(makeElement('p', 'notice-time', timeAgo(notice.time)));
     if (notice.action) {
       const button = makeElement('button', 'small-button', notice.action[0]);
-      button.addEventListener('click', () => { if (notice.action[1] === 'screen-account') renderAccount(); showScreen(notice.action[1]); });
+      button.addEventListener('click', () => { if (notice.action[1] === 'screen-account') renderAccount(); showScreen(notice.action[1]); window.scrollTo(0, 0); });
       li.appendChild(button);
     } else if (notice.entry) {
       const button = makeElement('button', 'small-button', '記録を開く');
@@ -2074,12 +2078,17 @@ async function renderNotices() {
   });
   writeStore(NOTICE_SEEN_KEY, Date.now()); // 開いたので既読にする
   document.getElementById('notice-dot').hidden = true;
+  document.getElementById('notice-bell-dot').hidden = true;
 }
 
-document.querySelector('.tab[data-screen="screen-notice"]').addEventListener('click', async () => {
+// 通知は「みんな」の画面の右上のベルから開く（v0.30 で、下のタブの「通知」を「実績」に変えた）
+document.getElementById('notice-open').addEventListener('click', async () => {
+  showScreen('screen-notice');
+  window.scrollTo(0, 0);
   await renderNotices();
   if (cloudReady()) { await syncNow().catch(() => {}); await renderNotices(); } // 最新の公開の状態を取りにいく
 });
+document.getElementById('notice-back').addEventListener('click', () => showScreen('screen-feed'));
 
 // Firebase のエラーを、分かりやすい日本語にする
 function authErrorText(error) {
@@ -2117,6 +2126,7 @@ function linkButton(text, onClick) {
 
 function renderAccount() {
   accountContent.innerHTML = '';
+  renderProfileCard();
   const state = authState();
   if (!state.configured) {
     accountContent.appendChild(makeElement('p', 'hint', 'アカウント機能は準備中です。今はログインしなくても、図鑑はこのスマホの中で使えます。'));
@@ -2300,29 +2310,7 @@ function renderLoggedIn(user) {
       'ニックネームが通報されたため、運営者が確認するまで、ほかの人には「（確認中のアカウント）」と表示されます。本名や連絡先が入っていたら、変えてください。'));
   }
 
-  // ニックネーム
-  const nickForm = makeElement('form', 'publish-form');
-  nickForm.appendChild(inputField('ニックネーム', 'text', 'nickname', { value: me.nickname, maxLength: 20, required: true }));
-  const nickSave = makeElement('button', 'small-button', 'ニックネームを変える');
-  nickSave.type = 'submit';
-  nickForm.appendChild(nickSave);
-  const nickStatus = makeElement('p', 'hint small');
-  nickForm.appendChild(nickStatus);
-  nickForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const problem = nicknameProblem(nickForm.elements.namedItem('nickname').value);
-    if (problem) { nickStatus.textContent = `${problem}。`; return; }
-    try {
-      const data = await callMy('me/nickname', { nickname: nickForm.elements.namedItem('nickname').value });
-      me.nickname = data.nickname;
-      nickStatus.textContent = '変えました（これから公開する分と、公開図鑑の名前が変わります）。';
-      updateHeaderButton();
-      updateShareBox();
-    } catch (error) {
-      nickStatus.textContent = error.message;
-    }
-  });
-  accountContent.appendChild(nickForm);
+  // ニックネーム・自己紹介・アイコンは、上のプロフィールのカードの「プロフィールを編集」で変える（v0.30〜）
 
   // バックアップ
   accountContent.appendChild(makeElement('h3', 'section-title', 'バックアップ'));
@@ -2710,6 +2698,8 @@ async function showPublicZukan(publicId, fromScreen) {
   const list = document.getElementById('public-list');
   list.innerHTML = '';
   document.getElementById('public-actions').innerHTML = '';
+  const profileBox = document.getElementById('public-profile');
+  profileBox.innerHTML = '';
   title.textContent = '公開図鑑';
   status.textContent = '読み込み中…';
   try {
@@ -2718,6 +2708,10 @@ async function showPublicZukan(publicId, fromScreen) {
     if (!response.ok || !data) throw new Error(data?.error || '図鑑が見つかりません');
     title.textContent = `${data.nickname}さんの図鑑`;
     renderPublicActions(publicId, data.nickname);
+    if (!isBlocked(publicId)) {
+      // プロフィール（アイコン・自己紹介・飾った実績）。どれもなければ、アイコンとニックネームだけ
+      profileBox.appendChild(profileCard({ publicId, nickname: data.nickname, bio: data.bio, showcase: data.showcase, avatarAt: data.avatarAt || 0 }, false));
+    }
     if (isBlocked(publicId)) {
       status.textContent = 'ブロックしているアカウントです。図鑑は表示していません。';
       return;
@@ -2942,7 +2936,7 @@ function renderBlockList() {
 
 // 他の人の図鑑の上に出す「ブロック」「通報」（自分の図鑑のときは出さない）
 const USER_REPORT_REASONS = [
-  ['name', 'ニックネームが不適切（悪口・本名・連絡先など）'],
+  ['name', 'ニックネーム・自己紹介・アイコンが不適切（悪口・本名・連絡先・顔写真など）'],
   ['harass', '嫌がらせ・つきまとい'],
   ['impersonate', 'なりすまし'],
   ['spam', '宣伝・荒らし'],
@@ -2977,7 +2971,7 @@ function renderPublicActions(publicId, nickname) {
   });
   const comment = inputField('くわしく（なくてもよい）', 'text', 'comment', { maxLength: 300 });
   form.appendChild(comment);
-  form.appendChild(makeElement('p', 'hint small', '「ニックネームが不適切」の通報は、運営者が確認するまで、そのニックネームをすぐ隠します。'));
+  form.appendChild(makeElement('p', 'hint small', '「ニックネーム・自己紹介・アイコンが不適切」の通報は、運営者が確認するまで、それらをすぐ隠します。'));
   const buttons = makeElement('div', 'button-row');
   const cancel = makeElement('button', 'small-button', 'やめる');
   cancel.type = 'button';
@@ -3002,9 +2996,14 @@ function renderPublicActions(publicId, nickname) {
         comment: form.elements.namedItem('comment').value,
       });
       status.textContent = data.nameHidden
-        ? '通報しました。運営者が確認するまで、このニックネームを隠します。'
+        ? '通報しました。運営者が確認するまで、このニックネーム・自己紹介・アイコンを隠します。'
         : '通報しました。運営者が確認します。ご協力ありがとうございます。';
-      if (data.nameHidden) document.getElementById('public-title').textContent = '（確認中のアカウント）さんの図鑑';
+      if (data.nameHidden) {
+        document.getElementById('public-title').textContent = '（確認中のアカウント）さんの図鑑';
+        const profileBox = document.getElementById('public-profile');
+        profileBox.innerHTML = '';
+        profileBox.appendChild(profileCard({ publicId, nickname: '（確認中のアカウント）', bio: '', showcase: [], avatarAt: 0 }, false));
+      }
       showToast('通報しました');
     } catch (error) {
       status.textContent = `送れませんでした：${error.message}`;
@@ -3276,6 +3275,7 @@ function makeFeedCard(item) {
   card.dataset.post = item.id;
   card.dataset.user = item.publicId; // ブロックしたときに、その人のカードをまとめて消すため
   const head = makeElement('div', 'feed-card-head');
+  head.appendChild(avatarNode(item.publicId, item.avatarAt || 0, item.nickname, 'small'));
   head.appendChild(userLinkTo(item.publicId, item.nickname, 'screen-feed', 'feed-user'));
   head.appendChild(makeElement('span', 'feed-meta', [item.prefecture, timeAgo(item.publishAt)].filter(Boolean).join('・')));
   card.appendChild(head);
@@ -3313,60 +3313,178 @@ if ('IntersectionObserver' in window) {
 
 // ===== 実績バッジ =====
 // この端末の図鑑から数える（サーバーは使わない）。一度達成したら、記録を消しても達成のまま
+// mark（丸の中の印）の書き方：
+//   ふつうの文字 … そのまま（3文字以上は小さく）
+//   「1日\n10台」 … \n で2行に分ける（㍿のような組み文字ふう）
+//   「tri:ロ」   … 同じ字を「品」の形に3つ並べる
+//   「svg:rotor」… ロータリーエンジン（おむすび形のローターとハウジング）の絵
 const BADGE_KEY = 'jdmzukan.badges';
 const BADGES = [
+  // ----- 登録の数 -----
   { id: 'first', cat: 'count', mark: '初', name: 'はじめの1台', desc: '1台を登録する', need: 1, have: (s) => s.total },
   { id: 'ten', cat: 'count', mark: '10', name: '10台', desc: '10台を登録する', need: 10, have: (s) => s.total },
   { id: 'fifty', cat: 'count', mark: '50', name: '50台', desc: '50台を登録する', need: 50, have: (s) => s.total },
   { id: 'hundred', cat: 'count', mark: '100', name: '100台', desc: '100台を登録する', need: 100, have: (s) => s.total },
-  { id: 'day10', cat: 'count', mark: '日', name: '1日に10台', desc: '同じ日に10台を登録する', need: 10, have: (s) => s.bestDay },
-  { id: 'makers', cat: 'maker', mark: '社', name: '5つのメーカー', desc: '5つのメーカーの車を登録する', need: 5, have: (s) => s.makers },
-  { id: 'rotary', cat: 'rotary', mark: '回', name: 'ロータリー3台', desc: 'ロータリーエンジンの車を3台登録する', need: 3, have: (s) => s.rotary },
-  { id: 'gtr', cat: 'gtr', mark: 'GT', name: 'GT-R 3台', desc: 'GT-R（レプリカ以外）を3台登録する', need: 3, have: (s) => s.gtr },
-  { id: 'nineties', cat: 'era', mark: '90', name: '90年代ヒーロー', desc: '1990年代の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.nineties },
-  { id: 'again', cat: 'count', mark: '再', name: 'また会えた', desc: '同じ車種を5回登録する', need: 5, have: (s) => s.maxSame },
-  { id: 'replica', cat: 'replica', mark: '仕', name: 'そっくりさん', desc: 'レプリカ・仕様車を1台登録する', need: 1, have: (s) => s.replica },
-  { id: 'night', cat: 'misc', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
-  { id: 'pages', cat: 'pages', mark: '頁', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
-  { id: 'publish', cat: 'social', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
-  // v0.24 で追加。車名と型式の欄から判断するので、欄が空だと数えられないことがある。レプリカは数えない（レプリカハンター以外）
-  { id: 'heiseiabc', cat: 'series', mark: 'ABC', name: '平成ABC', desc: 'マツダ AZ-1・ホンダ ビート・スズキ カプチーノの3台をそろえる', need: 3, have: (s) => s.heiseiABC },
+  { id: 'day10', cat: 'count', mark: '1日\n10台', name: '1日に10台', desc: '同じ日に10台を登録する', need: 10, have: (s) => s.bestDay },
+  { id: 'again', cat: 'count', mark: '再会', name: 'また会えた', desc: '同じ車種を5回登録する', need: 5, have: (s) => s.maxSame },
+  // ----- 名車コレクション：ロータリー -----
+  { id: 'rotary1', cat: 'rotary', mark: 'svg:rotor', name: 'ロータリー発見！', desc: 'ロータリーエンジンの車を1台登録する', need: 1, have: (s) => s.rotary },
+  { id: 'rotary', cat: 'rotary', mark: 'tri:ロ', name: 'ロータリー3台', desc: 'ロータリーエンジンの車を3台登録する', need: 3, have: (s) => s.rotary },
+  { id: 'rx7all', cat: 'rotary', mark: 'tri:7', name: 'RX-7 三世代', desc: 'RX-7 の SA・FC・FD をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.rx7All },
+  { id: 'rx8', cat: 'rotary', mark: '8', name: '最後のロータリー', desc: 'RX-8 を登録する', need: 1, have: (s) => s.rx8 },
+  { id: 'cosmo', cat: 'rotary', mark: '初ロ', name: 'はじまりのロータリー', desc: 'コスモスポーツを登録する', need: 1, have: (s) => s.cosmo },
+  // ----- 名車コレクション：GT-R -----
+  { id: 'gtr', cat: 'gtr', mark: 'GTR', name: 'なんでもGT-R3台', desc: 'どの世代でもよいので、GT-R（レプリカ以外）を3台登録する', need: 3, have: (s) => s.gtr },
   { id: 'gen2gtr', cat: 'gtr', mark: 'R', name: '第2世代GT-R', desc: 'GT-R の R32・R33・R34 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.gen2GTR },
-  { id: 'rotarybros', cat: 'rotary', mark: '兄', name: 'ロータリー兄弟', desc: 'RX-7 の FC と FD を両方登録する（車名か型式の欄で判断）', need: 2, have: (s) => s.rotaryBros },
-  { id: 'wrcrivals', cat: 'series', mark: 'WRC', name: 'WRCの宿敵', desc: 'ランサーエボリューションとインプレッサWRX を両方登録する', need: 2, have: (s) => s.wrcRivals },
-  { id: 'supragens', cat: 'series', mark: 'A', name: 'スープラ新旧', desc: 'スープラの A80 と A90 を両方登録する（型式の欄か「GRスープラ」で判断）', need: 2, have: (s) => s.supraGens },
+  { id: 'hakoken', cat: 'gtr', mark: '箱', name: 'ハコスカとケンメリ', desc: '初代（ハコスカ）と2代目（ケンメリ）の GT-R を両方登録する', need: 2, have: (s) => s.hakoKen },
+  { id: 'r35', cat: 'gtr', mark: '35', name: 'NISSAN GT-R', desc: 'R35 GT-R を登録する（型式の欄か、2007年以降の「GT-R」で判断）', need: 1, have: (s) => s.r35 },
+  { id: 'gtrall', cat: 'gtr', mark: '全', name: 'GT-R 全世代', desc: 'ハコスカ・ケンメリ・R32・R33・R34・R35 の6世代をそろえる', need: 6, have: (s) => s.gtrAll },
+  // ----- 名車コレクション：時代 -----
+  { id: 'nineties', cat: 'era', mark: '90', name: '90年代ヒーロー', desc: '1990年代の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.nineties },
   { id: 'era280', cat: 'era', mark: '280', name: '280馬力の時代', desc: '1989〜2004年の車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.era280 },
+  { id: 'showa', cat: 'era', mark: '昭', name: '昭和の名車', desc: '1988年までに出た車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.showa },
+  { id: 'oldtimer', cat: 'era', mark: '旧', name: '旧車ハンター', desc: '1979年までに出た車を5台登録する（年代の欄から数える）', need: 5, have: (s) => s.oldtimer },
+  { id: 'reiwa', cat: 'era', mark: '令', name: '令和の新車', desc: '2019年以降に出た車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.reiwa },
+  // ----- 名車コレクション：シリーズ（同じ名前の車の世代や兄弟をそろえる）-----
+  { id: 'heiseiabc', cat: 'series', mark: 'ABC', name: '平成ABC', desc: 'マツダ AZ-1・ホンダ ビート・スズキ カプチーノの3台をそろえる', need: 3, have: (s) => s.heiseiABC },
+  { id: 'supragens', cat: 'series', mark: 'A', name: 'スープラ新旧', desc: 'スープラの A80 と A90 を両方登録する（型式の欄か「GRスープラ」で判断）', need: 2, have: (s) => s.supraGens },
+  { id: 'hachiroku', cat: 'series', mark: '86', name: 'ハチロク兄弟', desc: 'AE86 のレビンとトレノを両方登録する', need: 2, have: (s) => s.hachiroku },
+  { id: 'hachiroku2', cat: 'series', mark: '86\n新旧', name: 'ハチロク新旧', desc: 'AE86 と、新しい 86（ZN6）か GR86（ZN8）を両方登録する', need: 2, have: (s) => s.hachiroku2 },
+  { id: 'silvia', cat: 'series', mark: 'S', name: 'シルビア三代', desc: 'シルビアの S13・S14・S15 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.silvia },
+  { id: 'roadster', cat: 'series', mark: 'MX', name: 'ロードスター全世代', desc: 'ロードスターの NA・NB・NC・ND をそろえる（車名か型式の欄で判断）', need: 4, have: (s) => s.roadster },
+  { id: 'nsx', cat: 'series', mark: 'NSX', name: 'NSX 新旧', desc: '初代（NA1・NA2）と2代目（NC1）の NSX を両方登録する', need: 2, have: (s) => s.nsx },
+  { id: 'typer3', cat: 'series', mark: 'TR', name: 'タイプR三兄弟', desc: 'シビック・インテグラ・NSX の「タイプR」をそろえる', need: 3, have: (s) => s.typeR3 },
+  { id: 'evogens', cat: 'series', mark: 'エボ', name: 'ランエボ三世代', desc: 'ランサーエボリューションを3つの世代そろえる（型式か「エボIV」のような書き方で判断）', need: 3, have: (s) => s.evoGens },
+  { id: 'zgens', cat: 'series', mark: 'Z', name: 'フェアレディZ 三世代', desc: 'フェアレディZ を3つの世代そろえる（S30・S130・Z31・Z32・Z33・Z34・RZ34 の型式で判断）', need: 3, have: (s) => s.zGens },
+  { id: 'mr2', cat: 'series', mark: 'MR', name: 'MR2 三世代', desc: 'MR2 の AW11・SW20 と、MR-S（ZZW30）をそろえる', need: 3, have: (s) => s.mr2 },
+  { id: 'hondas', cat: 'series', mark: 'エス', name: 'ホンダ「S」の系譜', desc: 'S500・S600・S800 のどれかと、S2000、S660 をそろえる', need: 3, have: (s) => s.hondaS },
+  { id: 'grfamily', cat: 'series', mark: 'GR', name: 'GR の4兄弟', desc: 'GRヤリス・GRカローラ・GR86・GRスープラ をそろえる', need: 4, have: (s) => s.grFamily },
+  // ----- 名車コレクション：ライバル（競い合った車をそろえる。外国の車も）-----
+  { id: 'wrcrivals', cat: 'rival', mark: 'WRC', name: 'WRCの宿敵', desc: 'ランサーエボリューションとインプレッサWRX を両方登録する', need: 2, have: (s) => s.wrcRivals },
+  { id: 'hakosavanna', cat: 'rival', mark: '箱\n対RX', name: 'ハコスカとサバンナ', desc: 'レースで競い合った、ハコスカ GT-R とサバンナ（RX-3）を両方登録する', need: 2, have: (s) => s.hakoSavanna },
+  { id: 'gtr911', cat: 'rival', mark: '911', name: 'GT-R と 911', desc: 'R35 GT-R と、ポルシェ 911 を両方登録する', need: 2, have: (s) => s.gtr911 },
+  { id: 'italy', cat: 'rival', mark: '伊', name: '跳ね馬と猛牛', desc: 'フェラーリとランボルギーニを両方登録する', need: 2, have: (s) => s.italy },
+  { id: 'lemans', cat: 'rival', mark: 'LM', name: 'ル・マンの宿敵', desc: 'フォード GT（GT40）とフェラーリを両方登録する', need: 2, have: (s) => s.leMans },
+  { id: 'german3', cat: 'rival', mark: '独', name: 'ドイツ御三家', desc: 'メルセデス・ベンツ、BMW、アウディの車をそろえる', need: 3, have: (s) => s.german3 },
+  { id: 'pony', cat: 'rival', mark: '米', name: 'マスタングとカマロ', desc: 'フォード マスタングとシボレー カマロを両方登録する', need: 2, have: (s) => s.pony },
+  // ----- スーパーカー・ハイパーカー -----
+  { id: 'super1', cat: 'super', mark: 'SC', name: 'スーパーカー発見', desc: 'スーパーカーを1台登録する（フェラーリ・ランボルギーニ・マクラーレンや、LFA・NSX など）', need: 1, have: (s) => s.superCars },
+  { id: 'super10', cat: 'super', mark: 'SC\n10台', name: 'スーパーカー10台', desc: 'スーパーカーを10台登録する', need: 10, have: (s) => s.superCars },
+  { id: 'superbrands', cat: 'super', mark: 'SC\n3社', name: 'スーパーカー3ブランド', desc: 'フェラーリ・ランボルギーニ・マクラーレン・ブガッティ・パガーニ・ケーニグセグ・リマックのうち3つ', need: 3, have: (s) => s.superBrands },
+  { id: 'hyper', cat: 'super', mark: 'HC', name: 'ハイパーカー', desc: 'ハイパーカーを1台登録する（ブガッティ・パガーニ・ケーニグセグや、ラ フェラーリ・P1・918 など）', need: 1, have: (s) => s.hyperCars },
+  { id: 'lfa', cat: 'super', mark: 'LFA', name: '天使の咆哮', desc: 'レクサス LFA を登録する', need: 1, have: (s) => s.lfa },
+  { id: 'v12', cat: 'super', mark: 'V12', name: '12気筒', desc: 'V型12気筒エンジンの車を登録する（図鑑ページのエンジンの欄で判断）', need: 1, have: (s) => s.v12 },
+  // ----- コンセプトカー -----
+  { id: 'concept1', cat: 'concept', mark: '夢', name: '夢の車', desc: 'コンセプトカーを1台登録する（車名に「コンセプト」「Concept」「VISION」などがあるもの）', need: 1, have: (s) => s.concepts },
+  { id: 'concept5', cat: 'concept', mark: '夢\n5台', name: '夢の車5台', desc: 'コンセプトカーを5台登録する', need: 5, have: (s) => s.concepts },
+  { id: 'conceptmakers', cat: 'concept', mark: '未来', name: '3社の未来', desc: '3つのメーカーのコンセプトカーを登録する', need: 3, have: (s) => s.conceptMakers },
+  { id: 'rotarydream', cat: 'concept', mark: '夢ロ', name: 'ロータリーの夢', desc: 'マツダの RX-VISION か ICONIC SP を登録する', need: 1, have: (s) => s.rotaryDream },
+  // ----- メーカー -----
+  { id: 'makers', cat: 'maker', mark: '社', name: '5つのメーカー', desc: '5つのメーカーの車を登録する', need: 5, have: (s) => s.makers },
   { id: 'big8', cat: 'maker', mark: '8', name: '大手8社制覇', desc: 'トヨタ・日産・ホンダ・マツダ・三菱・スバル・スズキ・ダイハツの車を全部登録する（レクサスはトヨタとして数える）', need: 8, have: (s) => s.big8 },
   { id: 'mitsuoka', cat: 'maker', mark: '光', name: '光岡を見た', desc: '光岡の車を1台登録する', need: 1, have: (s) => s.mitsuoka },
+  // ----- レプリカ -----
+  { id: 'replica', cat: 'replica', mark: '仕', name: 'そっくりさん', desc: 'レプリカ・仕様車を1台登録する', need: 1, have: (s) => s.replica },
   { id: 'replicahunter', cat: 'replica', mark: '狩', name: 'レプリカハンター', desc: 'レプリカ・仕様車を5台登録する', need: 5, have: (s) => s.replica },
+  // ----- 図鑑ページ（P はページの数）-----
+  { id: 'pages1', cat: 'pages', mark: '1P', name: 'はじめての図鑑ページ', desc: '1車種の図鑑ページを作る', need: 1, have: (s) => s.pages },
+  { id: 'pages', cat: 'pages', mark: '10P', name: '図鑑ページ10枚', desc: '10車種の図鑑ページを作る', need: 10, have: (s) => s.pages },
+  { id: 'pages50', cat: 'pages', mark: '50P', name: '図鑑ページ50枚', desc: '50車種の図鑑ページを作る', need: 50, have: (s) => s.pages },
+  { id: 'pages100', cat: 'pages', mark: '100P', name: '図鑑ページ100枚', desc: '100車種の図鑑ページを作る', need: 100, have: (s) => s.pages },
+  // ----- みんなと -----
+  { id: 'publish', cat: 'social', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
   // いいね！は3段階（♥の数で段階が分かるようにする）
   { id: 'popular', cat: 'social', mark: '♥', name: '人気者', desc: '公開した車に、いいね！が合計10件つく', need: 10, have: (s) => s.likes },
   { id: 'popular50', cat: 'social', mark: '♥♥', name: '大人気', desc: '公開した車に、いいね！が合計50件つく', need: 50, have: (s) => s.likes },
   { id: 'popular100', cat: 'social', mark: '♥♥♥', name: 'スーパースター', desc: '公開した車に、いいね！が合計100件つく', need: 100, have: (s) => s.likes },
   { id: 'local', cat: 'social', mark: '県', name: 'ご当地', desc: '5つの都道府県で見た車を公開する（都道府県を選んで公開したものだけ）', need: 5, have: (s) => s.prefectures },
-  // v0.27 で追加：名車コレクションの細分化と、図鑑ページの段階
-  { id: 'rx7all', cat: 'rotary', mark: '7', name: 'RX-7 三世代', desc: 'RX-7 の SA・FC・FD をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.rx7All },
-  { id: 'rx8', cat: 'rotary', mark: '八', name: '最後のロータリー', desc: 'RX-8 を登録する', need: 1, have: (s) => s.rx8 },
-  { id: 'cosmo', cat: 'rotary', mark: '宙', name: 'はじまりのロータリー', desc: 'コスモスポーツを登録する', need: 1, have: (s) => s.cosmo },
-  { id: 'hakoken', cat: 'gtr', mark: '箱', name: 'ハコスカとケンメリ', desc: '初代（ハコスカ）と2代目（ケンメリ）の GT-R を両方登録する', need: 2, have: (s) => s.hakoKen },
-  { id: 'r35', cat: 'gtr', mark: '35', name: 'NISSAN GT-R', desc: 'R35 GT-R を登録する（型式の欄か、2007年以降の「GT-R」で判断）', need: 1, have: (s) => s.r35 },
-  { id: 'gtrall', cat: 'gtr', mark: '全', name: 'GT-R 全世代', desc: 'ハコスカ・ケンメリ・R32・R33・R34・R35 の6世代をそろえる', need: 6, have: (s) => s.gtrAll },
-  { id: 'showa', cat: 'era', mark: '昭', name: '昭和の名車', desc: '1988年までに出た車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.showa },
-  { id: 'oldtimer', cat: 'era', mark: '旧', name: '旧車ハンター', desc: '1979年までに出た車を5台登録する（年代の欄から数える）', need: 5, have: (s) => s.oldtimer },
-  { id: 'reiwa', cat: 'era', mark: '令', name: '令和の新車', desc: '2019年以降に出た車を10台登録する（年代の欄から数える）', need: 10, have: (s) => s.reiwa },
-  { id: 'hachiroku', cat: 'series', mark: '86', name: 'ハチロク兄弟', desc: 'AE86 のレビンとトレノを両方登録する', need: 2, have: (s) => s.hachiroku },
-  { id: 'silvia', cat: 'series', mark: 'S', name: 'シルビア三代', desc: 'シルビアの S13・S14・S15 をそろえる（車名か型式の欄で判断）', need: 3, have: (s) => s.silvia },
-  { id: 'roadster', cat: 'series', mark: 'MX', name: 'ロードスター全世代', desc: 'ロードスターの NA・NB・NC・ND をそろえる（車名か型式の欄で判断）', need: 4, have: (s) => s.roadster },
-  { id: 'nsx', cat: 'series', mark: 'NSX', name: 'NSX 新旧', desc: '初代（NA1・NA2）と2代目（NC1）の NSX を両方登録する', need: 2, have: (s) => s.nsx },
-  { id: 'pages50', cat: 'pages', mark: '頁頁', name: '図鑑ページ50枚', desc: '50車種の図鑑ページを作る', need: 50, have: (s) => s.pages },
-  { id: 'pages100', cat: 'pages', mark: '頁頁頁', name: '図鑑ページ100枚', desc: '100車種の図鑑ページを作る', need: 100, have: (s) => s.pages },
+  // ----- いろいろ -----
+  { id: 'night', cat: 'misc', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
   { id: 'earlybird', cat: 'misc', mark: '朝', name: '早起き', desc: '朝5時台に1台登録する', need: 1, have: (s) => s.early },
+];
+const badgeById = (id) => BADGES.find((badge) => badge.id === id);
+
+// 実績のカテゴリ（実績タブでは、この順に、開け閉めできる箱にして並べる）
+// 3つ目は大きなまとまり（名車コレクション）。同じまとまりのカテゴリは、まとまりの箱の中に入れる
+const BADGE_CATEGORIES = [
+  ['count', '登録の数'],
+  ['rotary', 'ロータリー', '名車コレクション'],
+  ['gtr', 'GT-R', '名車コレクション'],
+  ['era', '時代', '名車コレクション'],
+  ['series', 'シリーズ', '名車コレクション'],
+  ['rival', 'ライバル', '名車コレクション'],
+  ['super', 'スーパーカー・ハイパーカー'],
+  ['concept', 'コンセプトカー'],
+  ['maker', 'メーカー'],
+  ['replica', 'レプリカ'],
+  ['pages', '図鑑ページ'],
+  ['social', 'みんなと'],
+  ['misc', 'いろいろ'],
 ];
 
 // 車名と型式をまとめて、書き方の違いをそろえた文字にする（例：「スカイラインGT-R」「BNR32」→「スカイラインgtr bnr32」）
 const carText = (entry) => `${normalizeText(entry.name)} ${normalizeText(entry.model_code)}`;
 const isMaker = (entry, maker) => normalizeMaker(entry.maker) === normalizeMaker(maker);
 const BIG8 = ['トヨタ', '日産', 'ホンダ', 'マツダ', '三菱', 'スバル', 'スズキ', 'ダイハツ'].map(normalizeMaker);
+
+// 外国のメーカー（ブランド）の書き方の違い。レア度の「見分け用の名前」（normalizeMaker）は変えずに、実績の判断だけで使う
+// （normalizeMaker を変えると、サーバーにある前からの記録と名前がずれて、レア度が分かれてしまうため）
+const BRAND_ALIASES = Object.fromEntries(Object.entries({
+  ferrari: ['フェラーリ', 'ferrari'],
+  lamborghini: ['ランボルギーニ', 'lamborghini', 'ランボ'],
+  mclaren: ['マクラーレン', 'mclaren'],
+  bugatti: ['ブガッティ', 'bugatti'],
+  pagani: ['パガーニ', 'pagani'],
+  koenigsegg: ['ケーニグセグ', 'ケーニッグセグ', 'koenigsegg'],
+  rimac: ['リマック', 'rimac'],
+  porsche: ['ポルシェ', 'porsche'],
+  mercedes: ['メルセデス・ベンツ', 'メルセデス', 'ベンツ', 'メルセデスAMG', 'mercedes-benz', 'mercedes', 'mercedes-amg', 'benz'],
+  bmw: ['BMW', 'ビーエムダブリュー'],
+  audi: ['アウディ', 'audi'],
+  ford: ['フォード', 'ford'],
+  chevrolet: ['シボレー', 'chevrolet', 'chevy'],
+  aston: ['アストンマーティン', 'アストンマーチン', 'aston martin'],
+  acura: ['アキュラ', 'acura'],
+}).map(([key, names]) => [key, names.map(normalizeText)]));
+function brandOf(entry) {
+  const m = normalizeText(entry.maker);
+  return Object.keys(BRAND_ALIASES).find((key) => BRAND_ALIASES[key].includes(m)) || null;
+}
+const SUPER_BRANDS = ['ferrari', 'lamborghini', 'mclaren', 'bugatti', 'pagani', 'koenigsegg', 'rimac'];
+const HYPER_BRANDS = ['bugatti', 'pagani', 'koenigsegg', 'rimac'];
+const word = (t, w) => new RegExp(`(^|\\s)${w}(\\s|$)`).test(t); // 「gt」「f1」「86」のような短い名前は、前後が区切りのときだけ
+const isFordGT = (e, t) => brandOf(e) === 'ford' && (word(t, 'gt') || /fordgt|gt40/.test(t));
+
+// ハイパーカー：ブガッティ・パガーニ・ケーニグセグ・リマックと、ラ フェラーリ・P1・918 などの限られた車
+function isHyper(e) {
+  if (e.kind === 'replica') return false;
+  const t = carText(e);
+  const brand = brandOf(e);
+  if (HYPER_BRANDS.includes(brand)) return true;
+  if (brand === 'ferrari') return /laferrari|ラフェラーリ|enzo|エンツォ/.test(t);
+  if (brand === 'mclaren') return /(^|\s)p1|senna|セナ/.test(t) || word(t, 'f1');
+  if (brand === 'porsche') return /918/.test(t);
+  if (brand === 'aston') return /valkyrie|バルキリー/.test(t);
+  if (brand === 'mercedes') return /amgone|amgワン/.test(t);
+  return false;
+}
+// スーパーカー：決まったブランドの車と、LFA・NSX・918・カレラGT・フォード GT・R8 などの車（ハイパーカーも入る）
+function isSuper(e) {
+  if (e.kind === 'replica') return false;
+  if (isHyper(e) || SUPER_BRANDS.includes(brandOf(e))) return true;
+  const t = carText(e);
+  const brand = brandOf(e);
+  if (isMaker(e, 'レクサス')) return t.includes('lfa');
+  if (isMaker(e, 'ホンダ') || brand === 'acura') return t.includes('nsx');
+  if (brand === 'porsche') return /918|カレラgt|carreragt|959/.test(t);
+  if (brand === 'audi') return word(t, 'r8') || /^r8/.test(t);
+  if (brand === 'mercedes') return /slr|sls/.test(t);
+  if (isFordGT(e, t)) return true;
+  return false;
+}
+// コンセプトカー：車名か型式に「コンセプト」「Concept」「VISION」などが入っているもの
+const CONCEPT_RE = /コンセプト|concept|ショーカー|showcar|プロトタイプ|prototype|vision|ビジョン|iconicsp|アイコニックsp/;
+const isConcept = (e) => e.kind !== 'replica' && CONCEPT_RE.test(carText(e));
 
 // GT-R の6世代の見分け方（車名か型式の欄）。ハコスカ・ケンメリは「GT-R」と書いてあるものだけ（GT や GT-X は数えない）
 const GTR_GENS = [
@@ -3377,6 +3495,7 @@ const GTR_GENS = [
   ['r34', (e, t) => t.includes('gtr') && t.includes('r34')],
   ['r35', (e, t) => t.includes('gtr') && (t.includes('r35') || (!t.includes('スカイライン') && firstYear(e) >= 2007))],
 ];
+const nissanGen = (index) => (e, t) => isMaker(e, '日産') && GTR_GENS[index][1](e, t);
 
 // ロードスターの世代（NA・NB・NC・ND）。型式（例：NA6CE、NB8C、NCEC、ND5RC）か、「ロードスター NA」のような書き方で判断
 function roadsterGen(t) {
@@ -3384,8 +3503,24 @@ function roadsterGen(t) {
   if (/nb[68]/.test(t)) return 'b';
   if (/ncec/.test(t)) return 'c';
   if (/nd5|nde/.test(t)) return 'd';
-  const word = t.match(/(?:^|[^a-z])n([abcd])(?:[^a-z]|$)/); // 「ロードスター(nd)」「ロードスター nd」
-  return word ? word[1] : null;
+  const found = t.match(/(?:^|[^a-z])n([abcd])(?:[^a-z]|$)/); // 「ロードスター(nd)」「ロードスター nd」
+  return found ? found[1] : null;
+}
+
+// ランエボの世代（I〜X）。型式（CD9A＝I、CE9A＝II・III、CN9A＝IV、CP9A＝V・VI、CT9A＝VII〜IX、CZ4A＝X）か「エボIV」「Evo 9」
+const EVO_CODES = { cd9a: 1, ce9a: 2, cn9a: 4, cp9a: 5, ct9a: 7, cz4a: 10 };
+const ROMAN = { x: 10, ix: 9, viii: 8, vii: 7, vi: 6, v: 5, iv: 4, iii: 3, ii: 2, i: 1 };
+function evoGen(t) {
+  const code = Object.keys(EVO_CODES).find((c) => t.includes(c));
+  if (code) return EVO_CODES[code];
+  const m = t.match(/(?:evolution|evo|エボリューション|エボ)(x|ix|viii|vii|vi|v|iv|iii|ii|i|10|[1-9])(?![a-z0-9])/);
+  if (!m) return null;
+  return ROMAN[m[1]] || Number(m[1]);
+}
+// フェアレディZ の世代（型式で判断。HS30・GS130 なども含む）
+function zGen(t) {
+  if (t.includes('rz34')) return 'rz34';
+  return ['s130', 's30', 'z31', 'z32', 'z33'].find((c) => t.includes(c)) || (/(?<!r)z34/.test(t) ? 'z34' : null);
 }
 
 // 「そろえる」実績のために、見つかった種類を数える（同じ種類を何台登録しても1つ）
@@ -3396,28 +3531,18 @@ function collectKinds(entries, rules) {
   });
   return found.size;
 }
-
-// 実績のカテゴリ（プロフィールでは、この順に見出しを付けて並べる）
-// 3つ目は大きなまとまり（名車コレクション）。同じまとまりのカテゴリは、まとまりの見出しの下に並べる
-const BADGE_CATEGORIES = [
-  ['count', '登録の数'],
-  ['rotary', 'ロータリー', '名車コレクション'],
-  ['gtr', 'GT-R', '名車コレクション'],
-  ['era', '時代', '名車コレクション'],
-  ['series', 'シリーズとライバル', '名車コレクション'],
-  ['maker', 'メーカー'],
-  ['replica', 'レプリカ'],
-  ['pages', '図鑑ページ'],
-  ['social', 'みんなと'],
-  ['misc', 'いろいろ'],
-];
+// 世代などの「値」を出す関数で、ちがう値がいくつあるかを数える
+function countValues(entries, valueOf) {
+  return new Set(entries.filter((e) => e.kind !== 'replica').map((e) => valueOf(e, carText(e))).filter((v) => v !== null && v !== undefined)).size;
+}
 
 // ロータリー車：マツダ系の「RX-7」「RX-8」「コスモ」「サバンナ」など、または図鑑ページのエンジン欄に「ロータリー」
 // （レクサスの「RX」を数えないように、名前で見るのはマツダ系だけ）
 const MAZDA_FAMILY = ['マツダ', 'ユーノス', 'アンフィニ', 'eunos', 'efini'].map(normalizeText);
+const isMazda = (e) => MAZDA_FAMILY.includes(normalizeMaker(e.maker));
 function isRotary(entry) {
   if (/ロータリー/.test(entry.spec?.result?.specs?.engine || '')) return true;
-  return MAZDA_FAMILY.includes(normalizeMaker(entry.maker)) && /rx[2-8]|rx500|コスモ|サバンナ|ロータリー/.test(normalizeText(entry.name));
+  return isMazda(entry) && /rx[2-8]|rx500|コスモ|サバンナ|ロータリー/.test(normalizeText(entry.name));
 }
 // 「1991〜2002」のような年代の欄の、はじめの年
 function firstYear(entry) {
@@ -3437,12 +3562,15 @@ function badgeStats(entries) {
     if (entry.spec) pages.add(key);
   });
   const year = (entry) => firstYear(entry);
+  const real = entries.filter((e) => e.kind !== 'replica');
+  const concepts = real.filter(isConcept);
+  const typeR = (re) => (e, t) => (isMaker(e, 'ホンダ') || brandOf(e) === 'acura') && /タイプr|typer/.test(t) && re.test(t);
   return {
     total: entries.length,
     bestDay: Math.max(0, ...perDay.values()),
     makers: new Set(entries.map((e) => normalizeMaker(e.maker))).size,
     rotary: entries.filter(isRotary).length,
-    gtr: entries.filter((e) => e.kind !== 'replica' && normalizeText(e.name).includes('gtr')).length,
+    gtr: real.filter((e) => normalizeText(e.name).includes('gtr')).length,
     nineties: entries.filter((e) => year(e) >= 1990 && year(e) <= 1999).length,
     maxSame: Math.max(0, ...perModel.values()),
     replica: entries.filter((e) => e.kind === 'replica').length,
@@ -3454,9 +3582,7 @@ function badgeStats(entries) {
       ['B', (e, t) => isMaker(e, 'ホンダ') && (t.includes('ビート') || t.includes('beat'))],
       ['C', (e, t) => t.includes('カプチーノ') || t.includes('cappuccino')],
     ]),
-    gen2GTR: collectKinds(entries, ['r32', 'r33', 'r34'].map((gen) => [gen, (e, t) => isMaker(e, '日産') && t.includes('gtr') && t.includes(gen)])),
-    rotaryBros: collectKinds(entries, ['fc', 'fd'].map((gen) => [gen,
-      (e, t) => MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && t.includes('rx7') && t.includes(gen)])),
+    gen2GTR: collectKinds(entries, [2, 3, 4].map((i) => [i, nissanGen(i)])),
     wrcRivals: collectKinds(entries, [
       ['evo', (e, t) => isMaker(e, '三菱') && (t.includes('エボ') || t.includes('evo'))],
       ['wrx', (e, t) => isMaker(e, 'スバル') && (t.includes('wrx') || (t.includes('インプレッサ') && t.includes('sti')))],
@@ -3470,24 +3596,72 @@ function badgeStats(entries) {
     oldtimer: entries.filter((e) => year(e) && year(e) <= 1979).length,
     reiwa: entries.filter((e) => year(e) >= 2019).length,
     rx7All: collectKinds(entries, [['sa', /sa22/], ['fc', /fc/], ['fd', /fd/]].map(([gen, re]) => [gen,
-      (e, t) => MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && t.includes('rx7') && re.test(t)])),
-    rx8: entries.filter((e) => e.kind !== 'replica' && MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && carText(e).includes('rx8')).length,
-    cosmo: entries.filter((e) => e.kind !== 'replica' && MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && /コスモスポーツ|l10[ab]/.test(carText(e))).length,
-    hakoKen: collectKinds(entries, GTR_GENS.slice(0, 2).map(([gen, test]) => [gen, (e, t) => isMaker(e, '日産') && test(e, t)])),
-    r35: collectKinds(entries, GTR_GENS.slice(5).map(([gen, test]) => [gen, (e, t) => isMaker(e, '日産') && test(e, t)])),
-    gtrAll: collectKinds(entries, GTR_GENS.map(([gen, test]) => [gen, (e, t) => isMaker(e, '日産') && test(e, t)])),
+      (e, t) => isMazda(e) && t.includes('rx7') && re.test(t)])),
+    rx8: real.filter((e) => isMazda(e) && carText(e).includes('rx8')).length,
+    cosmo: real.filter((e) => isMazda(e) && /コスモスポーツ|l10[ab]/.test(carText(e))).length,
+    hakoKen: collectKinds(entries, [0, 1].map((i) => [i, nissanGen(i)])),
+    r35: collectKinds(entries, [[5, nissanGen(5)]]),
+    gtrAll: collectKinds(entries, GTR_GENS.map((_, i) => [i, nissanGen(i)])),
     hachiroku: collectKinds(entries, [
       ['levin', (e, t) => isMaker(e, 'トヨタ') && t.includes('ae86') && /レビン|levin/.test(t)],
       ['trueno', (e, t) => isMaker(e, 'トヨタ') && t.includes('ae86') && /トレノ|trueno/.test(t)],
     ]),
+    hachiroku2: collectKinds(entries, [
+      ['old', (e, t) => isMaker(e, 'トヨタ') && t.includes('ae86')],
+      ['new', (e, t) => isMaker(e, 'トヨタ') && !t.includes('ae86') && (/zn6|zn8|gr86/.test(t) || word(t, '86'))],
+    ]),
     silvia: collectKinds(entries, ['s13', 's14', 's15'].map((gen) => [gen,
       (e, t) => isMaker(e, '日産') && /シルビア|silvia/.test(t) && t.includes(gen)])),
     roadster: collectKinds(entries, ['a', 'b', 'c', 'd'].map((gen) => [gen,
-      (e, t) => MAZDA_FAMILY.includes(normalizeMaker(e.maker)) && /ロードスター|mx5|miata/.test(t) && roadsterGen(t) === gen])),
+      (e, t) => isMazda(e) && /ロードスター|mx5|miata/.test(t) && roadsterGen(t) === gen])),
     nsx: collectKinds(entries, [
       ['first', (e, t) => isMaker(e, 'ホンダ') && t.includes('nsx') && /na[12]/.test(t)],
       ['second', (e, t) => isMaker(e, 'ホンダ') && t.includes('nsx') && /nc1/.test(t)],
     ]),
+    typeR3: collectKinds(entries, [
+      ['civic', typeR(/シビック|civic/)], ['integra', typeR(/インテグラ|integra/)], ['nsx', typeR(/nsx/)],
+    ]),
+    evoGens: countValues(entries, (e, t) => (isMaker(e, '三菱') ? evoGen(t) : null)),
+    zGens: countValues(entries, (e, t) => (isMaker(e, '日産') ? zGen(t) : null)),
+    mr2: collectKinds(entries, [
+      ['aw11', (e, t) => isMaker(e, 'トヨタ') && t.includes('aw11')],
+      ['sw20', (e, t) => isMaker(e, 'トヨタ') && t.includes('sw20')],
+      ['zzw30', (e, t) => isMaker(e, 'トヨタ') && (t.includes('zzw30') || t.includes('mrs'))],
+    ]),
+    hondaS: collectKinds(entries, [
+      ['old', (e, t) => isMaker(e, 'ホンダ') && /s(500|600|800)(?!\d)|エスロク|エスハチ/.test(t)],
+      ['s2000', (e, t) => isMaker(e, 'ホンダ') && t.includes('s2000')],
+      ['s660', (e, t) => isMaker(e, 'ホンダ') && t.includes('s660')],
+    ]),
+    grFamily: collectKinds(entries, [
+      ['yaris', (e, t) => isMaker(e, 'トヨタ') && /grヤリス|gryaris/.test(t)],
+      ['corolla', (e, t) => isMaker(e, 'トヨタ') && /grカローラ|grcorolla/.test(t)],
+      ['86', (e, t) => isMaker(e, 'トヨタ') && t.includes('gr86')],
+      ['supra', (e, t) => isMaker(e, 'トヨタ') && /grスープラ|grsupra/.test(t)],
+    ]),
+    hakoSavanna: collectKinds(entries, [
+      ['hako', nissanGen(0)],
+      ['savanna', (e, t) => isMazda(e) && /サバンナ|savanna/.test(t) && (/rx3|s124/.test(t) || !t.includes('rx7'))],
+    ]),
+    gtr911: collectKinds(entries, [
+      ['gtr', nissanGen(5)],
+      ['911', (e, t) => brandOf(e) === 'porsche' && t.includes('911')],
+    ]),
+    italy: collectKinds(entries, [['f', (e) => brandOf(e) === 'ferrari'], ['l', (e) => brandOf(e) === 'lamborghini']]),
+    leMans: collectKinds(entries, [['ford', isFordGT], ['ferrari', (e) => brandOf(e) === 'ferrari']]),
+    german3: collectKinds(entries, ['mercedes', 'bmw', 'audi'].map((b) => [b, (e) => brandOf(e) === b])),
+    pony: collectKinds(entries, [
+      ['mustang', (e, t) => brandOf(e) === 'ford' && /マスタング|mustang/.test(t)],
+      ['camaro', (e, t) => brandOf(e) === 'chevrolet' && /カマロ|camaro/.test(t)],
+    ]),
+    superCars: real.filter(isSuper).length,
+    superBrands: new Set(real.map(brandOf).filter((b) => SUPER_BRANDS.includes(b))).size,
+    hyperCars: real.filter(isHyper).length,
+    lfa: real.filter((e) => isMaker(e, 'レクサス') && carText(e).includes('lfa')).length,
+    v12: real.filter((e) => /v12|v型12|12気筒/.test(normalizeText(e.spec?.result?.specs?.engine || ''))).length,
+    concepts: concepts.length,
+    conceptMakers: new Set(concepts.map((e) => normalizeMaker(e.maker))).size,
+    rotaryDream: real.filter((e) => isMazda(e) && /rxvision|iconicsp|アイコニックsp/.test(carText(e))).length,
     big8: new Set(entries.map((e) => (isMaker(e, 'レクサス') ? normalizeMaker('トヨタ') : normalizeMaker(e.maker)))
       .filter((m) => BIG8.includes(m))).size,
     mitsuoka: entries.filter((e) => isMaker(e, '光岡')).length,
@@ -3498,8 +3672,10 @@ function badgeStats(entries) {
 }
 
 // 図鑑が変わるたびに呼ぶ。新しく達成したものがあれば、短いお知らせを出す
+let lastBadgeStats = null;
 function checkBadges(entries) {
   const stats = badgeStats(entries);
+  lastBadgeStats = stats;
   const stored = readStore(BADGE_KEY, null);
   const earned = stored || {};
   const fresh = [];
@@ -3520,46 +3696,440 @@ function checkBadges(entries) {
     }, 0);
   }
 }
+const earnedBadges = () => readStore(BADGE_KEY, {});
+
+// ----- 実績タブの表示 -----
+// カテゴリごとに、開け閉めできる箱（details）にする。開いているかどうかは、この端末に覚えておく
+const ACHV_OPEN_KEY = 'jdmzukan.achvOpen';
+
+// 丸の中の印を作る
+function badgeMark(badge, className = 'achv-mark') {
+  const mark = makeElement('span', className);
+  mark.setAttribute('aria-hidden', 'true');
+  const text = badge.mark;
+  if (text === 'svg:rotor') {
+    mark.appendChild(rotorIcon());
+  } else if (text.startsWith('tri:')) {
+    // 「品」の形：上に1つ、下に2つ
+    mark.classList.add('is-tri');
+    const ch = text.slice(4);
+    ['t', 'l', 'r'].forEach((pos) => mark.appendChild(makeElement('span', `tri-${pos}`, ch)));
+  } else if (text.includes('\n')) {
+    // 2行の組み文字（㍿のように）
+    mark.classList.add('is-two');
+    text.split('\n').forEach((line) => mark.appendChild(makeElement('span', '', line)));
+  } else {
+    mark.textContent = text;
+    if ([...text].length >= 3) mark.classList.add('is-long'); // 「♥♥♥」「WRC」などは字を小さくして丸に収める
+  }
+  return mark;
+}
+
+// ロータリーエンジンの絵：まゆ形のハウジング（2つのふくらみのあるトロコイド曲線）と、おむすび形のローター
+function rotorIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '-12.5 -12.5 25 25');
+  svg.setAttribute('class', 'rotor-icon');
+  // ハウジング：x = R·cosθ + e·cos3θ、y = R·sinθ + e·sin3θ（R=10、e=1.5）
+  const points = [];
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    points.push(`${(10 * Math.cos(a) + 1.5 * Math.cos(3 * a)).toFixed(2)} ${(10 * Math.sin(a) + 1.5 * Math.sin(3 * a)).toFixed(2)}`);
+  }
+  const housing = document.createElementNS(ns, 'path');
+  housing.setAttribute('d', `M${points.join(' L')}Z`);
+  // ローター：頂点が中心から 7.6 の正三角形の、各辺をふくらませた形（ルーローの三角形）
+  const r = 7.6;
+  const side = (r * Math.sqrt(3)).toFixed(2);
+  const v = [-90, 30, 150].map((deg) => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)].map((n) => n.toFixed(2)).join(' '));
+  const rotor = document.createElementNS(ns, 'path');
+  rotor.setAttribute('d', `M${v[0]} A${side} ${side} 0 0 1 ${v[1]} A${side} ${side} 0 0 1 ${v[2]} A${side} ${side} 0 0 1 ${v[0]}Z`);
+  const shaft = document.createElementNS(ns, 'circle');
+  shaft.setAttribute('r', '2');
+  svg.append(housing, rotor, shaft);
+  return svg;
+}
+
+// 進み具合の線（パラメーター）。数字も横に出す
+function progressBar(have, need, className = 'achv-bar') {
+  const bar = makeElement('span', className);
+  const fill = makeElement('i', '');
+  fill.style.width = `${Math.round((Math.min(have, need) / need) * 100)}%`;
+  bar.appendChild(fill);
+  return bar;
+}
 
 function renderBadges(stats, earned) {
   const list = document.getElementById('badge-list');
+  if (!list) return;
   list.innerHTML = '';
+  const openState = readStore(ACHV_OPEN_KEY, {});
   const doneOf = (badges) => badges.filter((badge) => earned[badge.id]).length;
-  let lastGroup = null;
+  // 開け閉めできる箱（見出しに、名前・達成の数・進み具合の線）
+  const makeBox = (key, title, badges, className) => {
+    const box = makeElement('details', className);
+    box.dataset.key = key;
+    box.open = Boolean(openState[key]);
+    const summary = makeElement('summary', 'achv-sum');
+    summary.appendChild(makeElement('span', 'achv-cat-name', title));
+    summary.appendChild(progressBar(doneOf(badges), badges.length, 'achv-sum-bar'));
+    summary.appendChild(makeElement('span', 'achv-cat-count', `${doneOf(badges)}／${badges.length}`));
+    box.appendChild(summary);
+    box.addEventListener('toggle', () => {
+      const state = readStore(ACHV_OPEN_KEY, {});
+      state[key] = box.open;
+      writeStore(ACHV_OPEN_KEY, state);
+    });
+    return box;
+  };
+  const groups = new Map();
   BADGE_CATEGORIES.forEach(([cat, title, group]) => {
-    // 大きなまとまり（名車コレクション）が始まるところに、まとまりの見出しを出す
-    if (group && group !== lastGroup) {
-      const inGroup = BADGES.filter((badge) => BADGE_CATEGORIES.some(([c, , g]) => g === group && c === badge.cat));
-      const head = makeElement('li', 'achv-group');
-      head.appendChild(makeElement('span', 'achv-cat-name', group));
-      head.appendChild(makeElement('span', 'achv-cat-count', `${doneOf(inGroup)}／${inGroup.length}`));
-      list.appendChild(head);
-    }
-    lastGroup = group || null;
     const badges = BADGES.filter((badge) => badge.cat === cat);
-    // カテゴリの見出し（「ロータリー　2／5」）。まとまりの中のカテゴリは、一段小さい見出しにする
-    const head = makeElement('li', group ? 'achv-cat is-sub' : 'achv-cat');
-    head.appendChild(makeElement('span', 'achv-cat-name', title));
-    head.appendChild(makeElement('span', 'achv-cat-count', `${doneOf(badges)}／${badges.length}`));
-    list.appendChild(head);
-    badges.forEach((badge) => list.appendChild(makeBadge(badge, stats, Boolean(earned[badge.id]))));
+    const box = makeBox(cat, title, badges, group ? 'achv-box is-sub' : 'achv-box');
+    const ul = makeElement('ul', 'achv-list');
+    badges.forEach((badge) => ul.appendChild(makeBadge(badge, stats, Boolean(earned[badge.id]))));
+    box.appendChild(ul);
+    if (!group) { list.appendChild(box); return; }
+    // 大きなまとまり（名車コレクション）は、まとまりの箱の中にカテゴリの箱を入れる
+    if (!groups.has(group)) {
+      const inGroup = BADGES.filter((badge) => BADGE_CATEGORIES.some(([c, , g]) => g === group && c === badge.cat));
+      const groupBox = makeBox(`group:${group}`, group, inGroup, 'achv-box is-group');
+      groupBox.appendChild(makeElement('div', 'achv-group-body'));
+      groups.set(group, groupBox);
+      list.appendChild(groupBox);
+    }
+    groups.get(group).querySelector('.achv-group-body').appendChild(box);
   });
-  document.getElementById('badge-count').textContent = `${doneOf(BADGES)}／${BADGES.length}`;
+  const done = doneOf(BADGES);
+  document.getElementById('badge-count').textContent = `${done}／${BADGES.length}`;
+  const total = document.getElementById('badge-total');
+  if (total) { total.innerHTML = ''; total.appendChild(progressBar(done, BADGES.length, 'achv-total-bar')); }
 }
 
 function makeBadge(badge, stats, done) {
   const li = makeElement('li', `achv${done ? ' is-earned' : ''}`);
-  const mark = li.appendChild(makeElement('span', 'achv-mark', badge.mark));
-  mark.setAttribute('aria-hidden', 'true');
-  if ([...badge.mark].length >= 3) mark.classList.add('is-long'); // 「♥♥♥」「WRC」などは字を小さくして丸に収める
+  li.appendChild(badgeMark(badge));
   const text = makeElement('div', 'achv-text');
   text.appendChild(makeElement('p', 'achv-name', badge.name));
-  text.appendChild(makeElement('p', 'achv-desc', done
-    ? `${badge.desc}（達成）`
-    : `${badge.desc}（あと${badge.need - Math.min(badge.have(stats), badge.need)}）`));
+  text.appendChild(makeElement('p', 'achv-desc', badge.desc));
+  // 進み具合：線と「6／10」。達成したものは線をいっぱいにして「達成」
+  const have = done ? badge.need : Math.min(badge.have(stats), badge.need);
+  const prog = makeElement('div', 'achv-prog');
+  prog.appendChild(progressBar(have, badge.need));
+  prog.appendChild(makeElement('span', 'achv-num', done ? '達成' : `${have}／${badge.need}`));
+  text.appendChild(prog);
   li.appendChild(text);
   return li;
 }
+
+// すべて開く・すべて閉じる
+function setAllBadgeBoxes(open) {
+  const state = {};
+  document.querySelectorAll('#badge-list details').forEach((box) => { box.open = open; state[box.dataset.key] = open; });
+  writeStore(ACHV_OPEN_KEY, state);
+}
+document.getElementById('achv-open-all').addEventListener('click', () => setAllBadgeBoxes(true));
+document.getElementById('achv-close-all').addEventListener('click', () => setAllBadgeBoxes(false));
+
+
+// ===== プロフィール（アイコン・ニックネーム・自己紹介・飾る実績）=====
+// プロフィールは「みんな」に公開する人のためのもの。ログインしているときだけ作れる。
+// 飾る実績は3つまで。飾っていないと、ほかの人には何も表示されない
+const SHOWCASE_MAX = 3;
+const BIO_MAX = 160;
+
+// アイコン（画像がなければ、ニックネームの1文字目を丸に入れる）
+function avatarUrl(publicId, avatarAt) {
+  return new URL(`avatar/${encodeURIComponent(publicId)}?v=${avatarAt}`, WORKER_URL).toString();
+}
+function avatarNode(publicId, avatarAt, nickname, size = '') {
+  const box = makeElement('span', `avatar${size ? ` is-${size}` : ''}`);
+  box.setAttribute('aria-hidden', 'true');
+  // 1文字目（かっこで始まる「（確認中のアカウント）」などは「？」にする）
+  const first = /^[（(【\[]/.test(nickname || '') ? '？' : [...(nickname || '車')][0];
+  const initial = () => { box.innerHTML = ''; box.appendChild(makeElement('span', 'avatar-initial', first)); };
+  if (publicId && avatarAt > 0) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.src = avatarUrl(publicId, avatarAt);
+    img.addEventListener('error', initial); // 読めなければ1文字にする
+    box.appendChild(img);
+  } else {
+    initial();
+  }
+  return box;
+}
+
+// 飾った実績の並び（見る人用）。飾っていなければ null（何も出さない）
+function showcaseRow(ids) {
+  const badges = (ids || []).map(badgeById).filter(Boolean).slice(0, SHOWCASE_MAX);
+  if (badges.length === 0) return null;
+  const row = makeElement('ul', 'showcase-row');
+  row.setAttribute('aria-label', '飾っている実績');
+  badges.forEach((badge) => {
+    const li = makeElement('li', 'showcase-item');
+    li.appendChild(badgeMark(badge, 'achv-mark is-gold'));
+    li.appendChild(makeElement('span', 'showcase-name', badge.name));
+    row.appendChild(li);
+  });
+  return row;
+}
+
+// プロフィールのカード（自分のプロフィールタブと、ほかの人の公開図鑑の上に出す）
+function profileCard({ publicId, nickname, bio, showcase, avatarAt }, own) {
+  const card = makeElement('div', 'profile-card');
+  const head = makeElement('div', 'profile-head');
+  head.appendChild(avatarNode(publicId, avatarAt, nickname, 'large'));
+  head.appendChild(makeElement('p', 'profile-name', nickname || '名無しの車好き'));
+  card.appendChild(head);
+  if (bio) card.appendChild(makeElement('p', 'profile-bio', bio));
+  const row = showcaseRow(showcase);
+  if (row) card.appendChild(row);
+  if (own) {
+    if (!bio && !row) card.appendChild(makeElement('p', 'hint small', 'アイコン・自己紹介・飾る実績は「プロフィールを編集」から決められます。'));
+    const edit = makeElement('button', 'small-button', 'プロフィールを編集');
+    edit.addEventListener('click', openProfileEdit);
+    card.appendChild(edit);
+  }
+  return card;
+}
+
+// プロフィールタブのいちばん上
+function renderProfileCard() {
+  const box = document.getElementById('profile-card');
+  box.innerHTML = '';
+  const user = loggedInUser();
+  const me = cloud.me;
+  if (!user || !user.emailVerified || !me) {
+    box.appendChild(makeElement('p', 'hint', 'ログインすると、アイコン・自己紹介・実績を飾れるプロフィールを作れます（ほかの人の画面にも出ます）。'));
+    return;
+  }
+  box.appendChild(profileCard(me, true));
+}
+
+// ----- プロフィールの編集画面 -----
+let profileDraft = null; // { nickname, bio, showcase: [], avatar: undefined（変えない）| null（消す）| 'data:…'（新しい画像） }
+let pickingSlot = -1;    // いま実績を選んでいる枠（-1 は選んでいない）
+
+function openProfileEdit() {
+  const me = cloud.me;
+  if (!me) return;
+  profileDraft = { nickname: me.nickname, bio: me.bio || '', showcase: [...(me.showcase || [])], avatar: undefined };
+  pickingSlot = -1;
+  const form = document.getElementById('profile-form');
+  form.elements.namedItem('nickname').value = profileDraft.nickname;
+  form.elements.namedItem('bio').value = profileDraft.bio;
+  document.getElementById('profile-status').textContent = '';
+  updateBioCount();
+  renderAvatarPreview();
+  renderShowcaseSlots();
+  showScreen('screen-profile-edit');
+  window.scrollTo(0, 0);
+}
+
+function renderAvatarPreview() {
+  const me = cloud.me;
+  const box = document.getElementById('profile-avatar');
+  box.innerHTML = '';
+  const nickname = document.getElementById('profile-form').elements.namedItem('nickname').value || me.nickname;
+  if (typeof profileDraft.avatar === 'string') {
+    const span = makeElement('span', 'avatar is-large');
+    const img = document.createElement('img');
+    img.alt = '新しいアイコン';
+    img.src = profileDraft.avatar;
+    span.appendChild(img);
+    box.appendChild(span);
+  } else {
+    box.appendChild(avatarNode(me.publicId, profileDraft.avatar === null ? 0 : me.avatarAt, nickname, 'large'));
+  }
+  const hasAvatar = typeof profileDraft.avatar === 'string' || (profileDraft.avatar === undefined && me.avatarAt > 0);
+  document.getElementById('profile-avatar-remove').hidden = !hasAvatar;
+}
+
+function updateBioCount() {
+  const value = document.getElementById('profile-form').elements.namedItem('bio').value;
+  document.getElementById('profile-bio-count').textContent = `${[...value].length}／${BIO_MAX}`;
+}
+
+// 飾る実績の3つの枠。空の枠は、うっすら星の丸が見えるくぼみにする
+function renderShowcaseSlots() {
+  const list = document.getElementById('showcase-slots');
+  list.innerHTML = '';
+  for (let i = 0; i < SHOWCASE_MAX; i++) {
+    const badge = badgeById(profileDraft.showcase[i]);
+    const slot = makeElement('button', `showcase-slot${badge ? ' is-filled' : ''}${pickingSlot === i ? ' is-picking' : ''}`);
+    slot.type = 'button';
+    if (badge) {
+      slot.appendChild(badgeMark(badge, 'achv-mark is-gold'));
+      slot.appendChild(makeElement('span', 'showcase-name', badge.name));
+      slot.setAttribute('aria-label', `${i + 1}つ目の枠：${badge.name}（押すと変えられます）`);
+    } else {
+      const empty = makeElement('span', 'showcase-empty');
+      empty.appendChild(starIcon());
+      slot.appendChild(empty);
+      slot.appendChild(makeElement('span', 'showcase-name is-empty', '空き'));
+      slot.setAttribute('aria-label', `${i + 1}つ目の枠：空き（押すと実績を選べます）`);
+    }
+    slot.addEventListener('click', () => { pickingSlot = pickingSlot === i ? -1 : i; renderShowcaseSlots(); });
+    list.appendChild(slot);
+  }
+  renderShowcasePicker();
+}
+
+// 枠を押したときに出す、達成した実績の一覧
+function renderShowcasePicker() {
+  const picker = document.getElementById('showcase-picker');
+  picker.innerHTML = '';
+  picker.hidden = pickingSlot < 0;
+  if (pickingSlot < 0) return;
+  picker.appendChild(makeElement('p', 'hint small', `${pickingSlot + 1}つ目の枠に飾る実績を選んでください。`));
+  const earned = earnedBadges();
+  const current = profileDraft.showcase[pickingSlot];
+  const choices = BADGES.filter((badge) => earned[badge.id] && (badge.id === current || !profileDraft.showcase.includes(badge.id)));
+  if (choices.length === 0) {
+    picker.appendChild(makeElement('p', 'hint', 'まだ達成した実績がありません。実績タブで、達成できそうなものを探してみましょう。'));
+  }
+  const ul = makeElement('ul', 'showcase-choices');
+  choices.forEach((badge) => {
+    const li = makeElement('li', '');
+    const button = makeElement('button', `showcase-choice${badge.id === current ? ' is-current' : ''}`);
+    button.type = 'button';
+    button.appendChild(badgeMark(badge, 'achv-mark is-gold'));
+    button.appendChild(makeElement('span', '', badge.name));
+    button.addEventListener('click', () => {
+      profileDraft.showcase[pickingSlot] = badge.id;
+      profileDraft.showcase = compactShowcase(profileDraft.showcase);
+      pickingSlot = -1;
+      renderShowcaseSlots();
+    });
+    li.appendChild(button);
+    ul.appendChild(li);
+  });
+  picker.appendChild(ul);
+  const row = makeElement('div', 'button-row');
+  if (current) {
+    const clear = makeElement('button', 'small-button', 'この枠を空ける');
+    clear.type = 'button';
+    clear.addEventListener('click', () => {
+      profileDraft.showcase.splice(pickingSlot, 1);
+      pickingSlot = -1;
+      renderShowcaseSlots();
+    });
+    row.appendChild(clear);
+  }
+  const close = makeElement('button', 'small-button', '閉じる');
+  close.type = 'button';
+  close.addEventListener('click', () => { pickingSlot = -1; renderShowcaseSlots(); });
+  row.appendChild(close);
+  picker.appendChild(row);
+}
+// 空きをつめて、重なりをなくす（3つまで）
+const compactShowcase = (list) => [...new Set(list.filter(Boolean))].slice(0, SHOWCASE_MAX);
+
+// 星の丸（空いている枠の、うっすらした印）
+function starIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const circle = document.createElementNS(ns, 'circle');
+  circle.setAttribute('cx', '12'); circle.setAttribute('cy', '12'); circle.setAttribute('r', '10');
+  const star = document.createElementNS(ns, 'path');
+  star.setAttribute('d', 'M12 6.2l1.75 3.6 3.95.55-2.86 2.78.68 3.94L12 15.2l-3.52 1.87.68-3.94L6.3 10.35l3.95-.55z');
+  svg.append(circle, star);
+  return svg;
+}
+
+// 写真を、まん中の正方形で切り抜いて 192×192 の JPEG にする（20KB前後）
+async function makeAvatarImage(file) {
+  let source;
+  try {
+    source = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    source = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('画像が読めませんでした'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  const w = source.width;
+  const h = source.height;
+  const side = Math.min(w, h);
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 192;
+  canvas.getContext('2d').drawImage(source, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 192, 192);
+  let url = canvas.toDataURL('image/jpeg', 0.85);
+  if (url.length > 70000) url = canvas.toDataURL('image/jpeg', 0.7); // サーバーの上限（60KB）に収める
+  return url;
+}
+
+document.getElementById('profile-avatar-input').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const status = document.getElementById('profile-status');
+  try {
+    profileDraft.avatar = await makeAvatarImage(file);
+    status.textContent = '';
+    renderAvatarPreview();
+  } catch (error) {
+    status.textContent = `アイコンにできませんでした：${error.message}`;
+  }
+});
+document.getElementById('profile-avatar-remove').addEventListener('click', () => {
+  profileDraft.avatar = null;
+  renderAvatarPreview();
+});
+document.getElementById('profile-form').elements.namedItem('bio').addEventListener('input', updateBioCount);
+document.getElementById('profile-form').elements.namedItem('nickname').addEventListener('input', () => {
+  if (profileDraft && typeof profileDraft.avatar !== 'string') renderAvatarPreview(); // 1文字のアイコンを、入力に合わせて変える
+});
+document.getElementById('profile-back').addEventListener('click', () => showScreen('screen-account'));
+document.getElementById('profile-cancel').addEventListener('click', () => showScreen('screen-account'));
+
+document.getElementById('profile-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const status = document.getElementById('profile-status');
+  const nickname = form.elements.namedItem('nickname').value.trim();
+  const bio = form.elements.namedItem('bio').value.trim();
+  const problem = nicknameProblem(nickname) || bioProblem(bio);
+  if (problem) { status.textContent = `${problem}。`; return; }
+  const save = form.querySelector('button[type=submit]');
+  save.disabled = true;
+  status.textContent = '保存中…';
+  try {
+    const body = { nickname, bio, showcase: compactShowcase(profileDraft.showcase) };
+    if (profileDraft.avatar !== undefined) body.avatar = profileDraft.avatar;
+    const data = await callMy('my/profile', body);
+    Object.assign(cloud.me, { nickname: data.nickname, bio: data.bio, showcase: data.showcase, avatarAt: data.avatarAt });
+    updateHeaderButton();
+    updateShareBox();
+    renderAccount();
+    showScreen('screen-account');
+    showToast('プロフィールを保存しました');
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    save.disabled = false;
+  }
+});
+
+// 自己紹介として使えるか（サーバーの worker.js の bioProblem と同じ確認。最後はサーバーが決める）
+function bioProblem(text) {
+  const lower = String(text || '').normalize('NFKC').toLowerCase();
+  const flat = lower.replace(/[\s・._\-()（）]/g, '');
+  if (!flat) return null;
+  if (/[0-9]{10,}/.test(flat)) return '自己紹介に電話番号のような長い数字は書けません';
+  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return '自己紹介にメールアドレスやURLは書けません';
+  if ([...BIO_NG_WORDS].some((w) => flat.includes(w))) return '自己紹介に使えない言葉が入っています';
+  return null;
+}
+const BIO_NG_WORDS = ['死ね', '殺す', 'ころす', 'fuck', 'shit', 'セックス', 'ちんこ', 'まんこ'];
 
 
 // ===== 使い方（チュートリアル）=====

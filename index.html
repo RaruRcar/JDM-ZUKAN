@@ -5,12 +5,25 @@
   <!-- スマホの画面幅に合わせて表示する設定 -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>車図鑑（試作）</title>
-  <!-- ?v=0.29 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <!-- リンクを SNS や LINE に貼ったときに出る、題名・説明・画像（OGP）。画像は 1200×630 の ogp.png -->
+  <meta name="description" content="街で見つけた車を撮って、自分だけの図鑑を作るアプリ。写真から AI が車種を判定します。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="車図鑑">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:title" content="車図鑑">
+  <meta property="og:description" content="撮った車が、図鑑になる。写真から AI が車種を判定して、自分だけの車図鑑を作れます。">
+  <meta property="og:url" content="https://rarurcar.github.io/JDM-ZUKAN/">
+  <meta property="og:image" content="https://rarurcar.github.io/JDM-ZUKAN/ogp.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="図鑑が並ぶ本棚の真ん中に、車図鑑が1冊">
+  <meta name="twitter:card" content="summary_large_image">
+  <!-- ?v=0.30 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
   <!-- 見出しの「車図鑑」だけに使う明朝体（Google Fonts）。text= で3文字分だけ読み込むので軽い。読めなくても端末の明朝体で表示される -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&text=%E8%BB%8A%E5%9B%B3%E9%91%91&display=swap">
-  <link rel="stylesheet" href="style.css?v=0.29">
+  <link rel="stylesheet" href="style.css?v=0.30">
 </head>
 <body>
   <header class="app-header">
@@ -39,7 +52,7 @@
       <li><a href="terms.html#contact">お問い合わせ・削除のご依頼</a></li>
     </ul>
     <!-- 版の番号（スマホで最新版が開けているかの確認用） -->
-    <p class="menu-version">試作版 v0.29</p>
+    <p class="menu-version">試作版 v0.30</p>
   </nav>
 
   <main>
@@ -227,9 +240,11 @@
     <section id="screen-public" class="screen">
       <button id="public-back" class="small-button back-button">← 戻る</button>
       <h2 id="public-title">公開図鑑</h2>
-      <p id="public-status" class="hint"></p>
+      <!-- その人のプロフィール（アイコン・自己紹介・飾った実績） -->
+      <div id="public-profile"></div>
       <!-- ブロック・アカウントの通報（中身は app.js で作る。自分の図鑑のときは出さない） -->
       <div id="public-actions" class="public-actions"></div>
+      <p id="public-status" class="hint"></p>
       <div id="public-list" class="maker-sections"></div>
       <!-- リンクから開いた人にだけ出す -->
       <a id="public-start" class="big-button is-secondary link-button" href="./" hidden>自分も図鑑を作る</a>
@@ -238,20 +253,61 @@
     <!-- 画面9：アカウント（ログイン・新規登録・バックアップ・削除）。中身は app.js で作る -->
     <section id="screen-account" class="screen">
       <h2>プロフィール</h2>
+      <!-- アイコン・ニックネーム・自己紹介・飾った実績（中身は app.js の renderProfileCard で作る） -->
+      <div id="profile-card"></div>
       <p id="profile-stats" class="profile-stats"></p>
       <!-- 試作版のお知らせと、意見の入口 -->
       <div class="beta-card">
         <p><strong>車図鑑は試作版（β版）です。</strong>不具合や「ここが使いにくい」「こんな機能がほしい」を教えてください。</p>
         <button id="profile-feedback" class="small-button">意見・不具合を送る</button>
       </div>
-      <!-- 実績バッジ（この端末の図鑑から数える） -->
-      <h3 class="section-title">実績 <small id="badge-count" class="count"></small></h3>
-      <ul id="badge-list" class="achv-list"></ul>
       <div id="account-content"></div>
     </section>
 
-    <!-- 画面10：通知（公開・通報などのお知らせ。この端末の記録から作る） -->
+    <!-- 画面9.5：プロフィールの編集（プロフィールの「プロフィールを編集」から開く） -->
+    <section id="screen-profile-edit" class="screen">
+      <button id="profile-back" class="small-button back-button">← プロフィールに戻る</button>
+      <h2>プロフィールを編集</h2>
+      <form id="profile-form" class="register-form profile-form">
+        <div class="avatar-edit">
+          <div id="profile-avatar"></div>
+          <div class="avatar-buttons">
+            <label class="small-button">写真を選ぶ<input type="file" id="profile-avatar-input" accept="image/*" hidden></label>
+            <button type="button" id="profile-avatar-remove" class="small-button">アイコンを消す</button>
+          </div>
+        </div>
+        <p class="hint small">アイコンは、まん中の正方形で切り抜きます。顔写真や、ナンバー・家など個人が分かるものは使わないでください。</p>
+        <label>ニックネーム<input name="nickname" maxlength="20" required></label>
+        <label>自己紹介（160文字まで）
+          <textarea name="bio" rows="4" maxlength="160" placeholder="例：90年代のスポーツカーが好き。週末はPAで車を探しています"></textarea>
+        </label>
+        <p id="profile-bio-count" class="hint small count-line"></p>
+        <p class="field-title">飾る実績（3つまで）</p>
+        <p class="hint small">飾った実績は、ほかの人があなたの図鑑を開いたときに見えます。空いた枠は、ほかの人には何も表示されません。</p>
+        <div id="showcase-slots" class="showcase-slots"></div>
+        <div id="showcase-picker" class="showcase-picker" hidden></div>
+        <p id="profile-status" class="hint"></p>
+        <div class="action-bar is-two">
+          <button type="button" id="profile-cancel" class="big-button is-secondary">やめる</button>
+          <button type="submit" class="big-button">保存する</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 画面10：実績（この端末の図鑑から数える）。カテゴリごとに開け閉めできる -->
+    <section id="screen-badges" class="screen">
+      <h2>実績 <small id="badge-count" class="count"></small></h2>
+      <div id="badge-total" class="achv-total"></div>
+      <div class="button-row achv-buttons">
+        <button id="achv-open-all" class="small-button">すべて開く</button>
+        <button id="achv-close-all" class="small-button">すべて閉じる</button>
+      </div>
+      <div id="badge-list" class="achv-cats"></div>
+    </section>
+
+    <!-- 画面11：通知（公開・通報などのお知らせ。この端末の記録から作る）。「みんな」の画面のベルから開く -->
     <section id="screen-notice" class="screen">
+      <button id="notice-back" class="small-button back-button">← みんなに戻る</button>
       <h2>通知</h2>
       <ul id="notice-list" class="notice-list"></ul>
       <p id="notice-empty" class="hint">まだお知らせはありません。</p>
@@ -261,7 +317,14 @@
     <section id="screen-feed" class="screen">
       <div class="feed-head">
         <h2>みんなの投稿</h2>
-        <button id="feed-reload" class="small-button">更新</button>
+        <div class="feed-head-buttons">
+          <button id="feed-reload" class="small-button">更新</button>
+          <!-- 通知（v0.30 で、下のタブからここに移した） -->
+          <button id="notice-open" class="icon-button" aria-label="通知を見る">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.6 2.2H4.4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+            <i id="notice-bell-dot" class="bell-dot" hidden></i>
+          </button>
+        </div>
       </div>
       <!-- アカウント（ニックネーム）と、公開された車を探す -->
       <form id="search-form" class="search-form" role="search">
@@ -316,6 +379,7 @@
     <button class="tab" data-screen="screen-feed">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.4 2.7-5.6 6-5.6s6 2.2 6 5.6"/><circle cx="17" cy="9" r="2.6"/><path d="M16 13.9c2.9.2 5 2.2 5 5.1"/></svg>
       <span>みんな</span>
+      <i id="notice-dot" class="tab-dot" hidden></i>
     </button>
     <button class="tab" data-screen="screen-zukan">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5C4.7 20 4 19.3 4 18.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v16h5.5c.8 0 1.5-.7 1.5-1.5z"/></svg>
@@ -327,10 +391,10 @@
       </span>
       <span>撮影</span>
     </button>
-    <button class="tab" data-screen="screen-notice">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.6 2.2H4.4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
-      <span>通知</span>
-      <i id="notice-dot" class="tab-dot" hidden></i>
+    <!-- 実績（丸の中に星）。v0.30 で「通知」から変えた（通知は「みんな」の画面のベルへ） -->
+    <button class="tab" data-screen="screen-badges">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.8l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6-2.6-2.5 3.6-.5z"/></svg>
+      <span>実績</span>
     </button>
     <button class="tab" data-screen="screen-account">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20.5c0-4 3.4-6.6 7.5-6.6s7.5 2.6 7.5 6.6"/></svg>
@@ -386,8 +450,8 @@
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.29"></script>
+  <script src="app.js?v=0.30"></script>
   <!-- ログインの仕組み（Firebase）。type="module" なので app.js のあとに動く -->
-  <script type="module" src="auth.js?v=0.29"></script>
+  <script type="module" src="auth.js?v=0.30"></script>
 </body>
 </html>
