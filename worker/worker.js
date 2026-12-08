@@ -11,7 +11,6 @@
 // 誰でも使える機能：
 //   ・GET  /feed, /u/公開ID, /e/記録ID, /photo/記録ID … みんなの投稿・その人の図鑑・1台分・写真
 //   ・GET  /avatar/公開ID              … プロフィールのアイコン
-//   ・GET  /ranking                    … 今週（この7日間）のランキング
 //   ・POST /my/follow, /my/following, /my/feed-following … フォローする・やめる、フォロー中の人、フォロー中の人の投稿
 //   ・POST /report, /contact           … 通報・お問い合わせ
 // 管理者だけの機能（ADMIN_TOKEN という秘密の合言葉が必要）：
@@ -235,7 +234,7 @@ export default {
     if (request.method === 'GET') {
       const routes = {
         u: handlePublicList, photo: handlePublicPhoto, e: handlePublicEntry,
-        search: handleSearch, rarity: handleRarity, same: handleSameModel, avatar: handlePublicAvatar, ranking: handleRanking,
+        search: handleSearch, same: handleSameModel, avatar: handlePublicAvatar,
       };
       const first = url.pathname.split('/')[1];
       if (url.pathname === '/feed' || routes[first]) {
@@ -449,11 +448,9 @@ function toBase64(bytes) {
 const FIREBASE_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 const PUBLISH_DELAY_HOURS = [0, 1, 6, 24, 72]; // 公開するまでの時間として選べるもの（時間）
 const DEFAULT_PUBLISH_DELAY_HOURS = 24;          // 選ばなかったときは24時間後（今いる場所が分かりにくくなる）
-const RARITY_MIN_USERS = 5;                      // 公開している人がこの人数より少ないうちは、レア度を「集計中」にする
 const KINDS = ['real', 'replica', 'unknown'];   // 本物（ノーマル）／レプリカ・仕様車／わからない
 const FOLLOW_PER_DAY = 200;                      // 1人が1日にフォローする・やめる回数（v0.32〜）
 const MAX_FOLLOWS = 500;                         // フォローできる人数
-const RANKING_DAYS = 7;                          // ランキングで見る日数（今日を入れて7日）
 const LIKE_PER_DAY = 300;                        // 1人が1日に「いいね！」を押せる回数（取り消しも数える）
 const MAX_BLOCKS = 500;                          // 1人がブロックできる人数
 const DEFAULT_NICKNAME = '名無しの車好き';
@@ -663,7 +660,7 @@ const SCHEMA = [
 ];
 // v0.20 で足した列（前からあるデータベースには「列を足す」命令を送る。すでにあればエラーになるので無視する）
 const ADDED_COLUMNS = [
-  "ALTER TABLE entries ADD COLUMN model_key TEXT NOT NULL DEFAULT ''",   // 車種の見分け用の名前（レア度に使う）
+  "ALTER TABLE entries ADD COLUMN model_key TEXT NOT NULL DEFAULT ''",   // 車種の見分け用の名前（「同じ車種を公開している人」に使う）
   "ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''", // 検索用の文字
   'ALTER TABLE users ADD COLUMN name_hidden INTEGER NOT NULL DEFAULT 0',  // ニックネームを確認中で隠している（v0.22〜）
   'ALTER TABLE entries ADD COLUMN photo_bytes INTEGER NOT NULL DEFAULT 0', // 写真の大きさ（v0.24〜。0 は記録していない前の写真）
@@ -1372,26 +1369,6 @@ async function handleSearch(url, env) {
   return json({ users, entries }, 200, headers);
 }
 
-// GET /rarity?keys=見分け用の名前,… … その車種を公開している人数（レア度の元）
-// 人数は「人」で数える（同じ人が同じ車種を何台公開しても1人）
-async function handleRarity(url, env) {
-  const keys = [...new Set(String(url.searchParams.get('keys') || '').split(',')
-    .map((k) => k.trim()).filter((k) => k && k.length <= 120))].slice(0, 60);
-  const now = Date.now();
-  const total = await env.DB.prepare(`SELECT COUNT(DISTINCT e.uid) AS n FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE}`)
-    .bind(now).first('n');
-  const counts = Object.fromEntries(keys.map((k) => [k, 0]));
-  if (keys.length > 0) {
-    const { results } = await env.DB.prepare(
-      `SELECT e.model_key AS k, COUNT(DISTINCT e.uid) AS n FROM entries e JOIN users u ON u.uid = e.uid
-       WHERE ${VISIBLE} AND e.model_key IN (${keys.map(() => '?').join(',')}) GROUP BY e.model_key`,
-    ).bind(now, ...keys).all();
-    results.forEach((r) => { counts[r.k] = r.n; });
-  }
-  return json({ totalUsers: total || 0, minUsers: RARITY_MIN_USERS, counts }, 200,
-    { ...publicHeaders, 'Cache-Control': 'public, max-age=60' });
-}
-
 // GET /same?key=見分け用の名前 … その車種を公開している人（新しく公開した人が上。50人まで）
 async function handleSameModel(url, env) {
   const key = String(url.searchParams.get('key') || '').trim();
@@ -1420,43 +1397,6 @@ async function handlePublicPhoto(url, env) {
   const photo = await getPhoto(env, id);
   if (!photo) return notFound;
   return new Response(photo, { headers: { ...publicHeaders, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=3600' } });
-}
-
-// GET /ranking … 今週（この7日間）のランキング。5分ごとに作り直す（それまでは覚えたものを返す）
-//   likes   … この7日間に、ほかの人からのいいね！が多かった投稿
-//   rare    … この7日間に公開された車のうち、その車種を公開している人が3人以下のもの（激レア・幻）
-//   hunters … この7日間に、たくさん公開した人
-async function handleRanking(url, env) {
-  const now = Date.now();
-  const since = now - RANKING_DAYS * 24 * 60 * 60 * 1000;
-  const headers = { ...publicHeaders, 'Cache-Control': 'public, max-age=300' };
-  const { results: likes } = await env.DB.prepare(
-    `SELECT * FROM (
-       SELECT ${PUBLIC_COLUMNS}, (SELECT COUNT(*) FROM likes l WHERE l.entry_id = e.id AND l.at >= ? AND l.uid != e.uid) AS weekLikes
-       FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE}
-     ) WHERE weekLikes > 0 ORDER BY weekLikes DESC, publishAt DESC LIMIT 10`,
-  ).bind(since, now).all();
-  const total = await env.DB.prepare(`SELECT COUNT(DISTINCT e.uid) AS n FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE}`)
-    .bind(now).first('n');
-  let rare = [];
-  if (total >= RARITY_MIN_USERS) {
-    const { results } = await env.DB.prepare(
-      `SELECT * FROM (
-         SELECT ${PUBLIC_COLUMNS},
-           (SELECT COUNT(DISTINCT e2.uid) FROM entries e2 JOIN users u2 ON u2.uid = e2.uid
-            WHERE e2.model_key = e.model_key AND e2.is_public = 1 AND e2.hidden = 0 AND e2.publish_at <= ? AND u2.banned = 0) AS owners
-         FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE} AND e.publish_at >= ? AND e.model_key != ''
-       ) WHERE owners <= 3 ORDER BY owners ASC, publishAt DESC LIMIT 30`,
-    ).bind(now, now, since).all();
-    const seen = new Set(); // 同じ車種は1つだけ（いちばん新しいもの）
-    rare = results.filter((r) => !seen.has(r.modelKey) && seen.add(r.modelKey)).slice(0, 10);
-  }
-  const { results: hunters } = await env.DB.prepare(
-    `SELECT u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, COUNT(*) AS count, MAX(e.publish_at) AS lastAt
-     FROM entries e JOIN users u ON u.uid = e.uid WHERE ${VISIBLE} AND e.publish_at >= ?
-     GROUP BY e.uid ORDER BY count DESC, lastAt DESC LIMIT 10`,
-  ).bind(now, since).all();
-  return json({ since, days: RANKING_DAYS, rarityReady: total >= RARITY_MIN_USERS, minUsers: RARITY_MIN_USERS, likes, rare, hunters }, 200, headers);
 }
 
 // GET /avatar/公開ID?v=変えた時刻 … プロフィールのアイコン（利用停止・確認中のアカウントは見せない）

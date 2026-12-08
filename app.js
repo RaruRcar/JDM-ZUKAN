@@ -735,7 +735,6 @@ async function renderZukan() {
   updateShareBox(); // 公開図鑑のリンクを表示する（公開したことがある人だけ）
 
   renderMakerSections(zukanList, groups, makeZukanCard, 'zukan-maker');
-  fillRarity(zukanList); // レア度は通信して数えるので、あとから入れる
   checkBadges(entries);  // 新しく達成した実績があれば知らせる
 }
 
@@ -804,7 +803,6 @@ function makeZukanCard({ key, items }) {
   const tag = replicaTag(latest.kind);
   if (tag) nameLine.appendChild(tag);
   text.appendChild(nameLine);
-  text.appendChild(rarityPlaceholder(key));
   text.appendChild(makeElement('div', '', items.length > 1
     ? `${items.length}回見た・最後 ${formatDate(latest.createdAt)}`
     : formatDate(latest.createdAt)));
@@ -860,7 +858,7 @@ function displayMaker(maker) {
   return hit ? hit[0] : maker;
 }
 
-// 車種の見分け用の名前。サーバー（worker.js の modelKeyOf）と同じ作り方にする（レア度の数え方がそろうように）
+// 車種の見分け用の名前。サーバー（worker.js の modelKeyOf）と同じ作り方にする（「同じ車種を公開している人」がそろうように）
 function groupKey(entry) {
   const key = `${normalizeMaker(entry.maker)}|${normalizeText(stripMaker(entry.maker, entry.name))}`;
   return entry.kind === 'replica' ? `${key}|replica` : key;
@@ -904,7 +902,6 @@ async function openGroup(key) {
   groupTitle.textContent = `${displayMaker(latest.maker)} ${stripMaker(latest.maker, latest.name)}`;
   const groupTag = replicaTag(latest.kind);
   if (groupTag) groupTitle.appendChild(groupTag);
-  showRarityLine(document.getElementById('group-rarity'), key);
   const first = items[items.length - 1];
   document.getElementById('group-sub').textContent =
     `${items.length}回見た／はじめて：${formatDate(first.createdAt)}／最後：${formatDate(latest.createdAt)}`;
@@ -962,7 +959,6 @@ function openDetail(entry, fromGroup) {
   detailTitle.textContent = fullName(entry.maker, entry.name);
   const detailTag = replicaTag(entry.kind);
   if (detailTag) detailTitle.appendChild(detailTag);
-  showRarityLine(document.getElementById('detail-rarity'), groupKey(entry));
   renderSameModel(document.getElementById('detail-same'), groupKey(entry), 'screen-detail', cloud.me?.publicId);
   document.getElementById('detail-sub').textContent =
     [entry.model_code, entry.period !== '不明' ? entry.period : '', entry.years]
@@ -2487,7 +2483,6 @@ function renderPublish(entry) {
           const data = await callMy('my/reschedule', { id: entry.serverId, delayHours: Number(select.value) });
           entry.public = { ...entry.public, publishAt: data.publishAt };
           await dbPut(entry);
-          resetRarity();
           renderPublish(entry);
           showToast(Number(select.value) === 0 ? '今すぐ表示されるようにしました' : `${whenText(data.publishAt)} に表示されるようにしました`);
         } catch (error) {
@@ -2593,7 +2588,6 @@ function showPublishForm(entry) {
       });
       entry.public = { publishAt: data.publishAt, prefecture: select.value, withMemo: false, caption: data.caption || '', hidden: false, likes: 0 };
       await dbPut(entry);
-      resetRarity();
       renderPublish(entry);
       showToast(delay.value === '0' ? '公開しました' : `公開しました（${delayLabel(delay.value)}に表示）`);
     } catch (error) {
@@ -2662,7 +2656,6 @@ async function unpublishEntry(entry) {
     await callMy('my/unpublish', { id: entry.serverId });
     delete entry.public;
     await dbPut(entry);
-    resetRarity();
     renderPublish(entry);
     showToast('公開をやめました');
   } catch (error) {
@@ -2670,80 +2663,6 @@ async function unpublishEntry(entry) {
   }
 }
 
-
-// ===== レア度 =====
-// 「みんな」に表示されている中で、その車種を公開している人の数から★を決める（同じ人の何台目かは数えない）。
-// 公開している人がまだ少ないうちは、どの車も「幻」になってしまうので「集計中」にする（人数はサーバーが決める）。
-const RARITY_LEVELS = [ // [この人数まで, ★の数, 呼び名]
-  [1, 5, '幻'], [3, 4, '激レア'], [9, 3, 'レア'], [29, 2, 'ちょっと珍しい'], [Infinity, 1, 'よく見る'],
-];
-const RARITY_TTL = 5 * 60 * 1000; // 5分たったら数え直す
-const rarity = { counts: new Map(), total: null, min: 5, fetchedAt: 0, fresh: false };
-// 自分が公開・時間変更・公開をやめたあとは、数え直す（ブラウザに残っている古い答えも使わない）
-function resetRarity() {
-  rarity.counts.clear();
-  rarity.fetchedAt = 0;
-  rarity.fresh = true;
-  fillRarity(zukanList); // 図鑑の一覧の★も入れ直す
-}
-
-async function loadRarity(keys) {
-  if (Date.now() - rarity.fetchedAt > RARITY_TTL) rarity.counts.clear();
-  const missing = [...new Set(keys)].filter((key) => key && !rarity.counts.has(key));
-  for (let i = 0; i < missing.length; i += 60) { // 1回に60車種まで
-    const url = new URL('rarity', WORKER_URL);
-    url.searchParams.set('keys', missing.slice(i, i + 60).join(','));
-    const response = await fetch(url, rarity.fresh ? { cache: 'no-cache' } : {});
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data) throw new Error('レア度を読み込めませんでした');
-    rarity.fresh = false;
-    Object.entries(data.counts).forEach(([key, n]) => rarity.counts.set(key, n));
-    rarity.total = data.totalUsers;
-    rarity.min = data.minUsers;
-    rarity.fetchedAt = Date.now();
-  }
-}
-
-function rarityInfo(key) {
-  if (rarity.total === null || !rarity.counts.has(key)) return null;
-  if (rarity.total < rarity.min) return { pending: true };
-  const n = rarity.counts.get(key);
-  const [, stars, label] = RARITY_LEVELS.find(([max]) => n <= max);
-  return { n, stars, label };
-}
-const starText = (stars) => '★'.repeat(stars) + '☆'.repeat(5 - stars);
-
-// カードに入れる、レア度の入れ物（あとで fillRarity が中身を入れる）
-function rarityPlaceholder(key) {
-  const el = makeElement('div', 'rarity');
-  el.dataset.rarityKey = key;
-  return el;
-}
-async function fillRarity(root) {
-  const els = [...root.querySelectorAll('[data-rarity-key]')];
-  if (els.length === 0) return;
-  try { await loadRarity(els.map((el) => el.dataset.rarityKey)); } catch { return; } // 通信できないときは出さない
-  els.forEach((el) => {
-    const info = rarityInfo(el.dataset.rarityKey);
-    if (!info || info.pending) { el.textContent = ''; return; }
-    el.textContent = `${starText(info.stars)} ${info.label}`;
-    el.setAttribute('role', 'img');
-    el.setAttribute('aria-label', `レア度 5段階の${info.stars}、${info.label}`);
-    el.className = `rarity rarity-${info.stars}`;
-  });
-}
-// 詳しいページなどの1行の説明
-async function showRarityLine(el, key) {
-  el.textContent = '';
-  el.dataset.for = key;
-  try { await loadRarity([key]); } catch { return; }
-  if (el.dataset.for !== key) return; // 待っている間に別の車を開いた
-  const info = rarityInfo(key);
-  if (!info) return;
-  el.textContent = info.pending
-    ? 'レア度：集計中（「みんな」に公開している人がまだ少ないため）'
-    : `レア度 ${starText(info.stars)} ${info.label}（この車種を公開している人：${info.n > 0 ? `${info.n}人` : 'まだいません'}）`;
-}
 
 // 公開された1台の、車種の見分け用の名前（サーバーが返すもの。古いサーバーなら自分で作る）
 const recordKey = (record) => record.modelKey || groupKey(record);
@@ -2798,7 +2717,6 @@ async function showPublicZukan(publicId, fromScreen) {
     const groups = [...map].map(([key, items]) => ({ key, items }));
     status.textContent = data.entries.length > 0 ? `${groups.length}車種・${data.entries.length}台が公開されています。` : 'まだ表示できる車がありません。';
     renderMakerSections(list, groups, makePublicCard, 'public-maker');
-    fillRarity(list);
   } catch (error) {
     status.textContent = `表示できませんでした：${error.message}`;
   }
@@ -2820,7 +2738,6 @@ function makePublicCard({ key, items }) {
   if (tag) nameLine.appendChild(tag);
   text.appendChild(nameLine);
   if (latest.caption) text.appendChild(makeElement('div', 'card-caption', latest.caption)); // ひとこと（1行で切る）
-  text.appendChild(rarityPlaceholder(key));
   if (latest.prefecture) text.appendChild(makeElement('div', '', latest.prefecture));
   card.appendChild(text);
   card.addEventListener('click', () => openPost(latest.id, latest, 'screen-public'));
@@ -3162,7 +3079,6 @@ async function runSearch(text) {
     searchStatus.textContent = data.users.length + data.entries.length === 0
       ? `「${q}」は見つかりませんでした（公開されている車とアカウントだけを探します）。`
       : `「${q}」：アカウント${data.users.length}件・車${data.entries.length}台`;
-    fillRarity(cars);
   } catch (error) {
     if (serial === searchSerial) searchStatus.textContent = `探せませんでした：${error.message}`;
   }
@@ -3188,7 +3104,6 @@ function makeSearchCard(record) {
   const tag = replicaTag(record.kind);
   if (tag) nameLine.appendChild(tag);
   text.appendChild(nameLine);
-  text.appendChild(rarityPlaceholder(recordKey(record)));
   text.appendChild(makeElement('div', '', `${record.nickname || '名無しの車好き'}さん`));
   card.appendChild(text);
   card.addEventListener('click', () => openPost(record.id, record, 'screen-feed'));
@@ -3250,9 +3165,6 @@ function renderPost(record) {
   const actions = makeElement('div', 'post-actions');
   actions.append(likeButton(record), shareButton(record));
   postContent.appendChild(actions);
-  const rarityLine = makeElement('p', 'rarity-line');
-  postContent.appendChild(rarityLine);
-  showRarityLine(rarityLine, recordKey(record));
   const by = makeElement('p', 'hint');
   const userLink = userLinkTo(record.publicId, `${record.nickname || '名無しの車好き'}さんの図鑑を見る`, 'screen-post');
   by.appendChild(userLink);
@@ -3283,7 +3195,7 @@ function renderPost(record) {
 }
 
 document.getElementById('post-back').addEventListener('click', () => {
-  if (postReturnScreen === 'screen-feed' && !feed.started && feed.mode !== 'ranking') loadFeed(true); // シェアのリンクから来たとき
+  if (postReturnScreen === 'screen-feed' && !feed.started) loadFeed(true); // シェアのリンクから来たとき
   showScreen(postReturnScreen);
 });
 reportOpen.addEventListener('click', () => {
@@ -3333,7 +3245,7 @@ function timeAgo(ms) {
 // ===== みんなの投稿（新しい順。下までスクロールすると続きを読み込む）=====
 const feedList = document.getElementById('feed-list');
 const feedStatus = document.getElementById('feed-status');
-const feed = { next: '', loading: false, started: false, done: false, mode: 'all', stale: false }; // mode：all（新着）・following（フォロー中）・ranking
+const feed = { next: '', loading: false, started: false, done: false, mode: 'all', stale: false }; // mode：all（新着）・following（フォロー中）
 
 async function loadFeed(reset) {
   if (feed.loading) return;
@@ -3366,7 +3278,6 @@ async function loadFeed(reset) {
     }
     if (mode !== feed.mode) return; // 待っている間に切り替えた
     data.items.filter((item) => !isBlocked(item.publicId)).forEach((item) => feedList.appendChild(makeFeedCard(item)));
-    fillRarity(feedList);
     if (cloudReady()) loadLiked(data.items.map((item) => item.id)); // 自分が押したものはハートを塗る
     feed.next = data.next;
     feed.done = !data.next;
@@ -3405,7 +3316,6 @@ function makeFeedCard(item) {
   if (tag) name.appendChild(tag);
   card.appendChild(name);
   if (item.caption) card.appendChild(makeElement('p', 'post-caption', item.caption)); // ひとこと（車名の下）
-  card.appendChild(rarityPlaceholder(recordKey(item)));
   card.appendChild(likeButton(item));
   const sub = [item.model_code, item.period !== '不明' ? item.period : ''].filter(Boolean).join('・');
   if (sub) card.appendChild(makeElement('div', 'feed-sub', sub));
@@ -3416,12 +3326,10 @@ function makeFeedCard(item) {
 }
 
 document.querySelector('.tab[data-screen="screen-feed"]').addEventListener('click', () => {
-  if (feed.mode === 'ranking') loadRanking(false);
-  else if (!feed.started || feed.stale) loadFeed(true);
+  if (!feed.started || feed.stale) loadFeed(true);
 });
 document.getElementById('feed-reload').addEventListener('click', () => {
-  if (feed.mode === 'ranking') loadRanking(true);
-  else loadFeed(true);
+  loadFeed(true);
 });
 if ('IntersectionObserver' in window) {
   new IntersectionObserver((items) => {
@@ -3529,7 +3437,7 @@ function renderFollowingList() {
   box.appendChild(details);
 }
 
-// ===== 「みんな」の切り替え：新着・フォロー中・今週のランキング（v0.32〜）=====
+// ===== 「みんな」の切り替え：新着・フォロー中（v0.32〜）=====
 function setFeedMode(mode) {
   feed.mode = mode;
   document.querySelectorAll('.feed-mode').forEach((b) => {
@@ -3537,117 +3445,16 @@ function setFeedMode(mode) {
     b.classList.toggle('is-active', on);
     b.setAttribute('aria-selected', String(on));
   });
-  document.getElementById('feed-area').hidden = mode === 'ranking';
-  document.getElementById('ranking-area').hidden = mode !== 'ranking';
   document.getElementById('feed-hint').textContent = mode === 'following'
     ? 'フォローしている人の投稿が、新しい順に並びます。'
     : '公開した人が選んだ時間のあとに、新しい順に並びます。ナンバーが読めるなど問題のある投稿は「通報」してください。';
-  if (mode === 'ranking') loadRanking(false);
-  else { feed.loading = false; loadFeed(true); } // 読み込み中の古い方は、切り替えに気づいて止まる
+  feed.loading = false; // 読み込み中の古い方は、切り替えに気づいて止まる
+  loadFeed(true);
 }
 document.querySelectorAll('.feed-mode').forEach((b) => b.addEventListener('click', () => setFeedMode(b.dataset.mode)));
 
-// ----- 今週のランキング -----
-const ranking = { data: null, at: 0 };
-async function loadRanking(force) {
-  const area = document.getElementById('ranking-list');
-  const status = document.getElementById('ranking-status');
-  if (!force && ranking.data && Date.now() - ranking.at < 5 * 60 * 1000) { renderRanking(); return; }
-  status.textContent = '読み込み中…';
-  try {
-    const response = await fetch(new URL('ranking', WORKER_URL));
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data) throw new Error(data?.error || `サーバーの返事が読めませんでした（${response.status}）`);
-    ranking.data = data;
-    ranking.at = Date.now();
-    status.textContent = '';
-    renderRanking();
-  } catch (error) {
-    area.innerHTML = '';
-    status.textContent = `読み込めませんでした：${error.message}`;
-  }
-}
-
-function renderRanking() {
-  const area = document.getElementById('ranking-list');
-  const data = ranking.data;
-  area.innerHTML = '';
-  if (!data) return;
-  const notBlocked = (item) => !isBlocked(item.publicId);
-  const section = (title, note) => {
-    const box = makeElement('section', 'ranking-section');
-    box.appendChild(makeElement('h3', 'section-title', title));
-    if (note) box.appendChild(makeElement('p', 'hint small', note));
-    area.appendChild(box);
-    return box;
-  };
-  // 投稿の行（順位・写真・車名・ひとこと・持ち主・右の数字）
-  const postRow = (item, rank, right) => {
-    const li = makeElement('li', 'rank-row');
-    li.appendChild(makeElement('span', `rank-no${rank <= 3 ? ` is-top${rank}` : ''}`, String(rank)));
-    const img = document.createElement('img');
-    img.className = 'rank-photo';
-    img.alt = '';
-    img.loading = 'lazy';
-    img.src = photoUrlOf(item.id);
-    li.appendChild(img);
-    const text = makeElement('div', 'rank-text');
-    text.appendChild(makeElement('p', 'rank-name', fullName(item.maker, item.name)));
-    if (item.caption) text.appendChild(makeElement('p', 'rank-caption', item.caption));
-    text.appendChild(makeElement('p', 'rank-user', `${item.nickname}さん`));
-    li.appendChild(text);
-    li.appendChild(makeElement('span', 'rank-value', right));
-    li.addEventListener('click', () => openPost(item.id, item, 'screen-feed'));
-    return li;
-  };
-  const days = data.days || 7;
-  // いいね！
-  const likeBox = section('♥ 今週いいね！が多い車', `この${days}日間に、ほかの人から付いたいいね！の数で並べています（自分のいいね！は数えません）。`);
-  const likes = data.likes.filter(notBlocked);
-  if (likes.length === 0) likeBox.appendChild(makeElement('p', 'hint', 'まだありません。気に入った投稿に、いいね！してみましょう。'));
-  else {
-    const ul = makeElement('ul', 'rank-list');
-    likes.forEach((item, i) => ul.appendChild(postRow(item, i + 1, `♥ ${item.weekLikes}`)));
-    likeBox.appendChild(ul);
-  }
-  // 激レア
-  const rareBox = section('★ 今週見つかった激レア車', `この${days}日間に公開された車のうち、その車種を公開している人が3人以下のものです。`);
-  if (!data.rarityReady) {
-    rareBox.appendChild(makeElement('p', 'hint', `「みんな」に公開している人が${data.minUsers}人以上になると出ます。`));
-  } else {
-    const rare = data.rare.filter(notBlocked);
-    if (rare.length === 0) rareBox.appendChild(makeElement('p', 'hint', '今週はまだ見つかっていません。'));
-    else {
-      const ul = makeElement('ul', 'rank-list');
-      rare.forEach((item, i) => {
-        const [, stars, label] = RARITY_LEVELS.find(([max]) => item.owners <= max);
-        ul.appendChild(postRow(item, i + 1, `${'★'.repeat(stars)} ${label}`));
-      });
-      rareBox.appendChild(ul);
-    }
-  }
-  // たくさん見つけた人
-  const hunterBox = section('📷 今週たくさん見つけた人', `この${days}日間に公開した車の数です。`);
-  const hunters = data.hunters.filter(notBlocked);
-  if (hunters.length === 0) hunterBox.appendChild(makeElement('p', 'hint', 'まだいません。'));
-  else {
-    const ul = makeElement('ul', 'rank-list');
-    hunters.forEach((u, i) => {
-      const li = makeElement('li', 'rank-row is-user');
-      li.appendChild(makeElement('span', `rank-no${i < 3 ? ` is-top${i + 1}` : ''}`, String(i + 1)));
-      li.appendChild(avatarNode(u.publicId, u.avatarAt || 0, u.nickname));
-      li.appendChild(makeElement('p', 'rank-name rank-text', `${u.nickname}さん`));
-      li.appendChild(makeElement('span', 'rank-value', `${u.count}台`));
-      li.addEventListener('click', () => showPublicZukan(u.publicId, 'screen-feed'));
-      ul.appendChild(li);
-    });
-    hunterBox.appendChild(ul);
-  }
-  area.appendChild(makeElement('p', 'hint small', '5分ごとに新しくなります。'));
-}
-
 // ===== 投稿のシェア（v0.32〜）=====
-// 写真・車名・レア度・ひとことを、1200×1200 の1枚の画像にまとめる。
+// 写真・車名・ひとことを、1200×1200 の1枚の画像にまとめる。
 // スマホの「共有」が使えればそれで送る。使えなければ、画像の保存・X・LINE・リンクのコピーを選べる画面を出す
 const postLink = (id) => new URL(`${location.pathname}?p=${encodeURIComponent(id)}`, location.origin).toString();
 
@@ -3689,15 +3496,8 @@ async function makeShareImage(record) {
   ctx.fillStyle = '#f2f2f2';
   fit(name, W - pad * 2 - 260, 64, 'bold', sans);
   ctx.fillText(name, pad, PHOTO_H + 100);
-  // レア度（分かるときだけ）とひとこと
-  let y = PHOTO_H + 160;
-  const info = rarityInfo(recordKey(record));
-  if (info && !info.pending) {
-    ctx.fillStyle = '#d9b85c';
-    ctx.font = `bold 40px ${sans}`;
-    ctx.fillText(`${starText(info.stars)}  ${info.label}`, pad, y);
-    y += 62;
-  }
+  // ひとこと
+  const y = PHOTO_H + 168;
   if (record.caption) {
     ctx.fillStyle = '#c9d1d9';
     fit(`「${record.caption}」`, W - pad * 2 - 260, 34, 'normal', sans);
@@ -3732,7 +3532,6 @@ async function shareRecord(record) {
   status.textContent = '画像を作っています…';
   document.getElementById('share-buttons').hidden = true;
   try {
-    await loadRarity([recordKey(record)]).catch(() => {});
     const blob = await makeShareImage(record);
     if (shareUrlObject) URL.revokeObjectURL(shareUrlObject);
     shareUrlObject = URL.createObjectURL(blob);
@@ -3894,8 +3693,8 @@ const carText = (entry) => `${normalizeText(entry.name)} ${normalizeText(entry.m
 const isMaker = (entry, maker) => normalizeMaker(entry.maker) === normalizeMaker(maker);
 const BIG8 = ['トヨタ', '日産', 'ホンダ', 'マツダ', '三菱', 'スバル', 'スズキ', 'ダイハツ'].map(normalizeMaker);
 
-// 外国のメーカー（ブランド）の書き方の違い。レア度の「見分け用の名前」（normalizeMaker）は変えずに、実績の判断だけで使う
-// （normalizeMaker を変えると、サーバーにある前からの記録と名前がずれて、レア度が分かれてしまうため）
+// 外国のメーカー（ブランド）の書き方の違い。車種の「見分け用の名前」（normalizeMaker）は変えずに、実績の判断だけで使う
+// （normalizeMaker を変えると、サーバーにある前からの記録と名前がずれて、「同じ車種を公開している人」が分かれてしまうため）
 const BRAND_ALIASES = Object.fromEntries(Object.entries({
   ferrari: ['フェラーリ', 'ferrari'],
   lamborghini: ['ランボルギーニ', 'lamborghini', 'ランボ'],
@@ -4627,7 +4426,7 @@ const TUTORIAL = [
   { art: 'book', title: '車種はAIか自分で',
     text: 'わからない車は「AIで判定」。図鑑ページ（性能や特徴）もAIが作り、間違いは自分で直せます。レプリカ・○○仕様の車は、登録のときに選べます。' },
   { art: 'people', title: 'みんなと楽しむ',
-    text: 'ログインすると、選んだ時間のあとに「みんな」へ公開できます。ほかの人の図鑑を探したり、レア度や実績を集めたりできます。' },
+    text: 'ログインすると、選んだ時間のあとに「みんな」へ公開できます。ほかの人の図鑑を探したり、フォローしたり、実績を集めたりできます。' },
 ];
 const tutorial = document.getElementById('tutorial');
 let tutorialPage = 0;
