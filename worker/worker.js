@@ -271,7 +271,7 @@ export default {
     const userRoutes = {
       '/me': handleMe, '/me/nickname': handleNickname, '/my/profile': handleProfile,
       '/my/list': handleMyList, '/my/save': handleMySave, '/my/photo': handleMyPhoto, '/my/delete': handleMyDelete,
-      '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/reschedule': handleMyReschedule,
+      '/my/publish': handleMyPublish, '/my/unpublish': handleMyUnpublish, '/my/reschedule': handleMyReschedule, '/my/caption': handleMyCaption,
       '/my/like': handleMyLike, '/my/liked': handleMyLiked, '/my/block': handleMyBlock, '/my/blocks': handleMyBlocks,
       '/my/delete-account': handleDeleteAccount,
     };
@@ -465,7 +465,8 @@ const USER_REPORT_REASONS = {
 const NG_NICKNAME_WORDS = ['死ね', '殺す', 'ころす', 'fuck', 'shit', 'セックス', 'ちんこ', 'まんこ',
   '運営', 'うんえい', '公式', '管理者', '車図鑑'];
 // ----- プロフィール（v0.30〜）-----
-const BIO_MAX = 160;                          // 自己紹介の文字数の上限
+const BIO_MAX = 160;
+const CAPTION_MAX = 40;                       // 公開するときの「ひとこと」の文字数の上限（v0.31〜）                          // 自己紹介の文字数の上限
 const MAX_SHOWCASE = 3;                       // プロフィールに飾れる実績の数
 const SHOWCASE_ID = /^[a-z0-9]{1,24}$/;       // 実績の名前（アプリの BADGES の id）の形
 const MAX_AVATAR_BYTES = 60 * 1024;           // アイコンの画像の大きさの上限（アプリで192×192に縮めるので、ふつうは20KB前後）
@@ -501,6 +502,7 @@ const REPORT_REASONS = {
   face: '人の顔・家・個人が分かるものが写っている',
   mine: '自分（自分の車）が写っているので消してほしい',
   notcar: '車と関係ない・不適切な写真',
+  text: 'ひとこと・メモが不適切（悪口・連絡先・場所が分かることなど）', // v0.31〜
   other: 'その他',
 };
 const PERIODS = ['前期', '中期', '後期', '不明'];
@@ -659,6 +661,7 @@ const ADDED_COLUMNS = [
   "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''",              // 自己紹介（v0.30〜）
   "ALTER TABLE users ADD COLUMN showcase TEXT NOT NULL DEFAULT '[]'",       // プロフィールに飾る実績の id（v0.30〜。最大3つ）
   'ALTER TABLE users ADD COLUMN avatar_at INTEGER NOT NULL DEFAULT 0',      // アイコンを変えた時刻（v0.30〜。0 はアイコンなし）
+  "ALTER TABLE entries ADD COLUMN caption TEXT NOT NULL DEFAULT ''",         // 公開するときの「ひとこと」（v0.31〜）
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
@@ -842,15 +845,18 @@ function nicknameProblem(name) {
 
 // 自己紹介として使えるか（空でもよい）。ニックネームと同じく、連絡先・URL・悪口を入れられないようにする
 // 年式などの数字はよく書くので、電話番号は「10けた以上つながった数字」だけで見る（アプリの app.js にも同じ確認がある）
-function bioProblem(text) {
+function textProblem(text, label) {
   const lower = String(text || '').normalize('NFKC').toLowerCase();
   const flat = lower.replace(/[\s・._\-()（）]/g, '');
   if (!flat) return null;
-  if (/[0-9]{10,}/.test(flat)) return '自己紹介に電話番号のような長い数字は書けません';
-  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return '自己紹介にメールアドレスやURLは書けません';
-  if (NG_NICKNAME_WORDS.slice(0, 8).some((word) => flat.includes(word.normalize('NFKC').toLowerCase()))) return '自己紹介に使えない言葉が入っています';
+  if (/[0-9]{10,}/.test(flat)) return `${label}に電話番号のような長い数字は書けません`;
+  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return `${label}にメールアドレスやURLは書けません`;
+  if (NG_NICKNAME_WORDS.slice(0, 8).some((word) => flat.includes(word.normalize('NFKC').toLowerCase()))) return `${label}に使えない言葉が入っています`;
   return null;
 }
+const bioProblem = (text) => textProblem(text, '自己紹介');
+// 公開するときの「ひとこと」（v0.31〜）。1行にして、40文字で切る
+const cleanCaption = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, CAPTION_MAX);
 // 保存してある「飾る実績」を配列にする（壊れていても空にする）
 function parseShowcase(text) {
   try {
@@ -926,8 +932,9 @@ async function handleProfile(request, env, cors, me) {
 // POST /my/list … 自分の図鑑の一覧（写真は含まない）
 async function handleMyList(request, env, cors, me) {
   const { results } = await env.DB.prepare(
-    `SELECT id, data, spec, created_at, updated_at, has_photo, is_public, prefecture, public_memo, publish_at, hidden,
-       (SELECT COUNT(*) FROM likes l WHERE l.entry_id = entries.id) AS likes
+    `SELECT id, data, spec, created_at, updated_at, has_photo, is_public, prefecture, public_memo, caption, publish_at, hidden,
+       (SELECT COUNT(*) FROM likes l WHERE l.entry_id = entries.id AND l.uid != entries.uid) AS likes,
+       (SELECT COUNT(*) FROM likes l WHERE l.entry_id = entries.id AND l.uid = entries.uid) AS self_liked
      FROM entries WHERE uid = ? ORDER BY created_at DESC`,
   ).bind(me.uid).all();
   const entries = results.map((r) => ({
@@ -937,7 +944,11 @@ async function handleMyList(request, env, cors, me) {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     hasPhoto: !!r.has_photo,
-    public: r.is_public ? { prefecture: r.prefecture, withMemo: !!r.public_memo, publishAt: r.publish_at, hidden: !!r.hidden, likes: r.likes } : null,
+    // likes は「ほかの人からの」いいね！の数（実績と通知に使う）。自分で押したいいね！は数えず、selfLiked で別に返す（v0.31〜）
+    public: r.is_public ? {
+      prefecture: r.prefecture, withMemo: !!r.public_memo, caption: r.caption || '', publishAt: r.publish_at, hidden: !!r.hidden,
+      likes: r.likes, selfLiked: !!r.self_liked,
+    } : null,
   }));
   return json({ entries }, 200, cors);
 }
@@ -1055,7 +1066,7 @@ function publishDelayMs(hours) {
   return (PUBLISH_DELAY_HOURS.includes(h) ? h : DEFAULT_PUBLISH_DELAY_HOURS) * 60 * 60 * 1000;
 }
 
-// POST /my/publish … 公開する { id, prefecture, withMemo, delayHours }
+// POST /my/publish … 公開する { id, prefecture, withMemo, delayHours, caption（ひとこと。v0.31〜） }
 async function handleMyPublish(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
   if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
@@ -1070,11 +1081,27 @@ async function handleMyPublish(request, env, cors, me) {
   }
   const prefecture = PREFECTURES.includes(body.prefecture) ? body.prefecture : '';
   const memo = body.withMemo ? JSON.parse(row.data).memo || '' : '';
+  const caption = cleanCaption(body.caption);
+  const captionIssue = textProblem(caption, 'ひとこと');
+  if (captionIssue) return json({ error: captionIssue }, 400, cors);
   // すでに公開していれば、表示される時刻はそのまま（時間を変えるときは /my/reschedule）
   const publishAt = row.is_public && row.publish_at ? row.publish_at : Date.now() + publishDelayMs(body.delayHours);
-  await env.DB.prepare('UPDATE entries SET is_public = 1, prefecture = ?, public_memo = ?, publish_at = ? WHERE id = ? AND uid = ?')
-    .bind(prefecture, memo, publishAt, body.id, me.uid).run();
-  return json({ ok: true, publishAt }, 200, cors);
+  await env.DB.prepare('UPDATE entries SET is_public = 1, prefecture = ?, public_memo = ?, caption = ?, publish_at = ? WHERE id = ? AND uid = ?')
+    .bind(prefecture, memo, caption, publishAt, body.id, me.uid).run();
+  return json({ ok: true, publishAt, caption }, 200, cors);
+}
+
+// POST /my/caption … 公開した車の「ひとこと」を書き直す { id, caption }（空にすると消える）
+async function handleMyCaption(request, env, cors, me) {
+  const body = await request.json().catch(() => ({}));
+  if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
+  const row = await env.DB.prepare('SELECT is_public FROM entries WHERE id = ? AND uid = ?').bind(body.id, me.uid).first();
+  if (!row || !row.is_public) return json({ error: 'この記録は公開していません' }, 404, cors);
+  const caption = cleanCaption(body.caption);
+  const captionIssue = textProblem(caption, 'ひとこと');
+  if (captionIssue) return json({ error: captionIssue }, 400, cors);
+  await env.DB.prepare('UPDATE entries SET caption = ? WHERE id = ? AND uid = ?').bind(caption, body.id, me.uid).run();
+  return json({ ok: true, caption }, 200, cors);
 }
 
 // POST /my/reschedule … まだ表示されていない公開の時間を変える { id, delayHours }（今から○時間後にする）
@@ -1090,7 +1117,7 @@ async function handleMyReschedule(request, env, cors, me) {
   return json({ ok: true, publishAt }, 200, cors);
 }
 
-// POST /my/like … いいね！を付ける・取り消す { id, like: true / false }。答えは { liked, likes（数） }
+// POST /my/like … いいね！を付ける・取り消す { id, like: true / false }。答えは { liked, likes（数。自分のいいね！も入る） }
 // 見られる投稿だけに押せる。自分の投稿には押せない
 async function handleMyLike(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
@@ -1099,7 +1126,7 @@ async function handleMyLike(request, env, cors, me) {
   const row = await env.DB.prepare(`SELECT e.uid FROM entries e JOIN users u ON u.uid = e.uid WHERE e.id = ? AND ${VISIBLE}`)
     .bind(id, Date.now()).first();
   if (!row) return json({ error: 'この投稿は見られなくなりました' }, 404, cors);
-  if (row.uid === me.uid) return json({ error: '自分の投稿にはいいね！できません' }, 400, cors);
+  // 自分の投稿にも押せる（v0.31〜）。ただし、自分のいいね！は実績・通知の数に入れない（/my/list の likes を見る）
   const blocked = await env.DB.prepare('SELECT 1 AS b FROM blocks WHERE uid = ? AND blocked_uid = ?').bind(row.uid, me.uid).first('b');
   if (blocked) return json({ error: 'この投稿にはいいね！できません' }, 403, cors);
   const user = await env.DB.prepare('SELECT banned FROM users WHERE uid = ?').bind(me.uid).first();
@@ -1163,7 +1190,7 @@ async function handleMyBlocks(request, env, cors, me) {
 async function handleMyUnpublish(request, env, cors, me) {
   const body = await request.json().catch(() => ({}));
   if (!ID_PATTERN.test(String(body.id || ''))) return json({ error: '記録の番号がおかしいです' }, 400, cors);
-  await env.DB.prepare(`UPDATE entries SET is_public = 0, prefecture = '', public_memo = '', publish_at = NULL, hidden = 0 WHERE id = ? AND uid = ?`)
+  await env.DB.prepare(`UPDATE entries SET is_public = 0, prefecture = '', public_memo = '', caption = '', publish_at = NULL, hidden = 0 WHERE id = ? AND uid = ?`)
     .bind(body.id, me.uid).run();
   await env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(body.id).run();
   return json({ ok: true }, 200, cors);
@@ -1204,7 +1231,7 @@ const VISIBLE = 'e.is_public = 1 AND e.hidden = 0 AND e.publish_at <= ? AND u.ba
 const PUBLIC_NICKNAME = `CASE WHEN u.name_hidden = 1 THEN '${HIDDEN_NICKNAME}' ELSE u.nickname END`;
 // アイコンも、確認中のあいだは見せない（0 は「アイコンなし」）
 const PUBLIC_AVATAR = 'CASE WHEN u.name_hidden = 1 THEN 0 ELSE u.avatar_at END';
-const PUBLIC_COLUMNS = `e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo,
+const PUBLIC_COLUMNS = `e.id, e.maker, e.name, e.model_code, e.period, e.years, e.prefecture, e.public_memo AS memo, e.caption,
   e.publish_at AS publishAt, u.public_id AS publicId, ${PUBLIC_NICKNAME} AS nickname, ${PUBLIC_AVATAR} AS avatarAt, e.model_key AS modelKey,
   json_extract(e.data, '$.kind') AS kind, json_extract(e.data, '$.base') AS base,
   (SELECT COUNT(*) FROM likes l WHERE l.entry_id = e.id) AS likes`;
@@ -1476,7 +1503,7 @@ async function handleAdminList(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
   const { results: reports } = await env.DB.prepare(
-    `SELECT r.*, e.maker, e.name, e.prefecture, e.public_memo AS memo, e.hidden, e.uid, u.nickname, u.public_id AS publicId
+    `SELECT r.*, e.maker, e.name, e.prefecture, e.public_memo AS memo, e.caption, e.hidden, e.uid, u.nickname, u.public_id AS publicId
      FROM reports r LEFT JOIN entries e ON e.id = r.entry_id LEFT JOIN users u ON u.uid = e.uid ORDER BY r.last_at DESC LIMIT 100`,
   ).all();
   const { results: contacts } = await env.DB.prepare('SELECT * FROM contacts ORDER BY at DESC LIMIT 100').all();
@@ -1498,7 +1525,7 @@ async function handleAdminList(request, env, cors) {
     discord: Boolean(env.DISCORD_WEBHOOK_URL), // Discord の知らせが設定されているか
     storage: { total: await photoTotal(env), limit: photoLimit(env), paused: await photosPaused(env) },
     reports: reports.map((r) => ({
-      entryId: r.entry_id, uid: r.uid, maker: r.maker, name: r.name, prefecture: r.prefecture, memo: r.memo,
+      entryId: r.entry_id, uid: r.uid, maker: r.maker, name: r.name, prefecture: r.prefecture, memo: r.memo, caption: r.caption || '',
       hidden: !!r.hidden, nickname: r.nickname, publicId: r.publicId,
       reasons: JSON.parse(r.reasons), reporterCount: JSON.parse(r.reporters).length, comments: JSON.parse(r.comments),
       lastAt: r.last_at, exists: !!r.uid,
@@ -1598,7 +1625,7 @@ async function handleAdminAction(request, env, cors) {
     } else if (action === 'user-ban') {
       await env.DB.batch([
         env.DB.prepare('UPDATE users SET banned = 1 WHERE public_id = ?').bind(publicId),
-        env.DB.prepare(`UPDATE entries SET is_public = 0, publish_at = NULL, prefecture = '', public_memo = ''
+        env.DB.prepare(`UPDATE entries SET is_public = 0, publish_at = NULL, prefecture = '', public_memo = '', caption = ''
           WHERE uid = (SELECT uid FROM users WHERE public_id = ?)`).bind(publicId),
         clear,
       ]);
@@ -1611,6 +1638,14 @@ async function handleAdminAction(request, env, cors) {
   if (action === 'restore') {
     await env.DB.batch([
       env.DB.prepare('UPDATE entries SET hidden = 0 WHERE id = ?').bind(entryId),
+      env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(entryId),
+    ]);
+    return json({ ok: true }, 200, cors);
+  }
+  // clear-text … ひとことと公開メモだけを消して、表示に戻す（写真は問題ないとき。v0.31〜）
+  if (action === 'clear-text') {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE entries SET caption = '', public_memo = '', hidden = 0 WHERE id = ?").bind(entryId),
       env.DB.prepare('DELETE FROM reports WHERE entry_id = ?').bind(entryId),
     ]);
     return json({ ok: true }, 200, cors);
@@ -1631,7 +1666,7 @@ async function handleAdminAction(request, env, cors) {
     if (!row) return json({ error: 'その投稿はもうありません' }, 404, cors);
     await env.DB.batch([
       env.DB.prepare('UPDATE users SET banned = 1 WHERE uid = ?').bind(row.uid),
-      env.DB.prepare(`UPDATE entries SET is_public = 0, publish_at = NULL, prefecture = '', public_memo = '' WHERE uid = ?`).bind(row.uid),
+      env.DB.prepare(`UPDATE entries SET is_public = 0, publish_at = NULL, prefecture = '', public_memo = '', caption = '' WHERE uid = ?`).bind(row.uid),
       env.DB.prepare('DELETE FROM reports WHERE entry_id IN (SELECT id FROM entries WHERE uid = ?)').bind(row.uid),
     ]);
     return json({ ok: true }, 200, cors);

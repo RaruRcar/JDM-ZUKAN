@@ -2463,7 +2463,11 @@ function renderPublish(entry) {
     publishArea.appendChild(makeElement('p', 'hint', p.hidden
       ? '通報があったため、運営者が確認するまで表示されません。'
       : (shown ? 'みんなの投稿と公開図鑑に表示されています。' : `${whenText(when)} から表示されます。`)));
-    if (shown && !p.hidden) publishArea.appendChild(makeElement('p', 'like-total', `♥ いいね！ ${p.likes || 0}件`));
+    if (shown && !p.hidden) {
+      // ほかの人からの数（自分のいいね！は入れない。実績と同じ数え方）
+      publishArea.appendChild(makeElement('p', 'like-total', `♥ いいね！ ${p.likes || 0}件${p.selfLiked ? '（このほかに自分のいいね！1件。実績には数えません）' : ''}`));
+    }
+    if (!p.hidden) publishArea.appendChild(captionEditor(entry));
     // まだ表示されていなければ、表示する時間を変えられる（今から○時間後にする）
     if (!shown && !p.hidden) {
       const row = makeElement('div', 'reschedule-row');
@@ -2527,13 +2531,15 @@ function showPublishForm(entry) {
   delay.addEventListener('change', updateDelayHint);
   form.appendChild(delayHint);
 
-  const memoLabel = makeElement('label', 'check');
-  const memoCheck = document.createElement('input');
-  memoCheck.type = 'checkbox';
-  memoCheck.name = 'withMemo';
-  memoLabel.appendChild(memoCheck);
-  memoLabel.appendChild(makeElement('span', '', 'メモも公開する（個人が特定できることは書かない）'));
-  form.appendChild(memoLabel);
+  // ひとこと（v0.31〜）。みんなの投稿で、車名の下に出る。自分用のメモとは別（メモは公開しない）
+  const captionLabel = makeElement('label', '', `ひとこと（${CAPTION_MAX}文字まで・なくてもよい）`);
+  const captionInput = document.createElement('input');
+  captionInput.name = 'caption';
+  captionInput.maxLength = CAPTION_MAX;
+  captionInput.placeholder = '例：雨上がりでボディがきれいだった';
+  captionLabel.appendChild(captionInput);
+  form.appendChild(captionLabel);
+  form.appendChild(makeElement('p', 'hint small', 'みんなの投稿で、車名の下に表示されます。ナンバー・場所が細かく分かること・人の悪口は書かないでください。'));
 
   const okLabel = makeElement('label', 'check');
   const okCheck = document.createElement('input');
@@ -2562,6 +2568,9 @@ function showPublishForm(entry) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    const caption = captionInput.value.trim();
+    const captionIssue = textProblem(caption, 'ひとこと');
+    if (captionIssue) { status.textContent = `${captionIssue}。`; return; }
     submit.disabled = true;
     status.textContent = '送信中…';
     try {
@@ -2574,9 +2583,9 @@ function showPublishForm(entry) {
         entry.dirty = false;
       }
       const data = await callMy('my/publish', {
-        id: entry.serverId, prefecture: select.value, withMemo: memoCheck.checked, delayHours: Number(delay.value),
+        id: entry.serverId, prefecture: select.value, withMemo: false, delayHours: Number(delay.value), caption,
       });
-      entry.public = { publishAt: data.publishAt, prefecture: select.value, withMemo: memoCheck.checked, hidden: false };
+      entry.public = { publishAt: data.publishAt, prefecture: select.value, withMemo: false, caption: data.caption || '', hidden: false, likes: 0 };
       await dbPut(entry);
       resetRarity();
       renderPublish(entry);
@@ -2587,6 +2596,58 @@ function showPublishForm(entry) {
     }
   });
   publishArea.appendChild(form);
+}
+
+// 公開中の「ひとこと」を見る・書き直す
+function captionEditor(entry) {
+  const box = makeElement('div', 'caption-edit');
+  const show = () => {
+    box.innerHTML = '';
+    const current = entry.public.caption || '';
+    box.appendChild(makeElement('p', current ? 'caption-now' : 'hint small', current ? `ひとこと：${current}` : 'ひとことは書いていません。'));
+    const edit = makeElement('button', 'small-button', current ? 'ひとことを書き直す' : 'ひとことを書く');
+    edit.addEventListener('click', editMode);
+    box.appendChild(edit);
+  };
+  const editMode = () => {
+    box.innerHTML = '';
+    const form = makeElement('form', 'caption-form');
+    const input = document.createElement('input');
+    input.maxLength = CAPTION_MAX;
+    input.value = entry.public.caption || '';
+    input.setAttribute('aria-label', `ひとこと（${CAPTION_MAX}文字まで）`);
+    input.placeholder = `ひとこと（${CAPTION_MAX}文字まで。空にすると消えます）`;
+    const row = makeElement('div', 'button-row');
+    const cancel = makeElement('button', 'small-button', 'やめる');
+    cancel.type = 'button';
+    cancel.addEventListener('click', show);
+    const save = makeElement('button', 'small-button is-primary', '保存');
+    save.type = 'submit';
+    row.append(cancel, save);
+    const status = makeElement('p', 'hint small');
+    form.append(input, row, status);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const caption = input.value.trim();
+      const issue = textProblem(caption, 'ひとこと');
+      if (issue) { status.textContent = `${issue}。`; return; }
+      save.disabled = true;
+      try {
+        const data = await callMy('my/caption', { id: entry.serverId, caption });
+        entry.public = { ...entry.public, caption: data.caption };
+        await dbPut(entry);
+        show();
+        showToast(data.caption ? 'ひとことを保存しました' : 'ひとことを消しました');
+      } catch (error) {
+        status.textContent = `保存できませんでした：${error.message}`;
+        save.disabled = false;
+      }
+    });
+    box.appendChild(form);
+    input.focus();
+  };
+  show();
+  return box;
 }
 
 async function unpublishEntry(entry) {
@@ -2747,6 +2808,7 @@ function makePublicCard({ key, items }) {
   const tag = replicaTag(latest.kind);
   if (tag) nameLine.appendChild(tag);
   text.appendChild(nameLine);
+  if (latest.caption) text.appendChild(makeElement('div', 'card-caption', latest.caption)); // ひとこと（1行で切る）
   text.appendChild(rarityPlaceholder(key));
   if (latest.prefecture) text.appendChild(makeElement('div', '', latest.prefecture));
   card.appendChild(text);
@@ -2771,7 +2833,8 @@ function userLinkTo(publicId, nickname, fromScreen, className = '') {
 
 
 // ===== いいね！ =====
-// ログインした人だけが押せる（1つの投稿に1回）。誰が押したかは出さず、数だけを出す。自分の投稿には押せない
+// ログインした人だけが押せる（1つの投稿に1回）。誰が押したかは出さず、数だけを出す。
+// 自分の投稿にも押せる（v0.31〜）。数には入るが、実績（人気者など）と通知には数えない（サーバーが分けて数える）
 const likedIds = new Set(); // 自分がいいね！した投稿の番号（この端末で覚えておく）
 
 function likeButton(record) {
@@ -2780,9 +2843,10 @@ function likeButton(record) {
   button.type = 'button';
   button.dataset.like = record.id;
   button.dataset.count = String(record.likes || 0);
+  // 自分の投稿にも押せる（v0.31〜）。ただし、自分のいいね！は実績には数えない
   if (own) {
-    button.disabled = true;
-    button.title = '自分の投稿です';
+    button.dataset.own = '1';
+    button.title = '自分の投稿です（自分のいいね！は実績に数えません）';
   }
   paintLike(button);
   button.addEventListener('click', (event) => {
@@ -2799,7 +2863,7 @@ function paintLike(button) {
   button.textContent = `${liked ? '♥' : '♡'} ${count}`;
   button.classList.toggle('is-liked', liked);
   button.setAttribute('aria-pressed', String(liked));
-  button.setAttribute('aria-label', button.disabled ? `いいね！${count}件（自分の投稿）` : `いいね！ ${count}件`);
+  button.setAttribute('aria-label', button.dataset.own ? `いいね！ ${count}件（自分の投稿。自分のいいね！は実績に数えません）` : `いいね！ ${count}件`);
 }
 function paintAllLikes(id, count) {
   document.querySelectorAll(`[data-like="${id}"]`).forEach((button) => {
@@ -2822,6 +2886,7 @@ async function toggleLike(id) {
   try {
     const data = await callMy('my/like', { id, like });
     paintAllLikes(id, data.likes);
+    if (like && button?.dataset.own) showToast('いいね！しました（自分の投稿へのいいね！は、実績には数えません）');
   } catch (error) {
     if (like) likedIds.delete(id); else likedIds.add(id);
     paintAllLikes(id, before);
@@ -3156,6 +3221,7 @@ function renderPost(record) {
   postContent.appendChild(makeElement('h2', 'detail-title', fullName(record.maker, record.name)));
   const postTag = replicaTag(record.kind);
   if (postTag) postContent.lastChild.appendChild(postTag);
+  if (record.caption) postContent.appendChild(makeElement('p', 'post-caption', record.caption)); // ひとこと
   postContent.appendChild(likeButton(record));
   const rarityLine = makeElement('p', 'rarity-line');
   postContent.appendChild(rarityLine);
@@ -3289,6 +3355,7 @@ function makeFeedCard(item) {
   const tag = replicaTag(item.kind);
   if (tag) name.appendChild(tag);
   card.appendChild(name);
+  if (item.caption) card.appendChild(makeElement('p', 'post-caption', item.caption)); // ひとこと（車名の下）
   card.appendChild(rarityPlaceholder(recordKey(item)));
   card.appendChild(likeButton(item));
   const sub = [item.model_code, item.period !== '不明' ? item.period : ''].filter(Boolean).join('・');
@@ -3394,9 +3461,10 @@ const BADGES = [
   // ----- みんなと -----
   { id: 'publish', cat: 'social', mark: '公', name: '公開デビュー', desc: '1台を「みんな」に公開する', need: 1, have: (s) => s.published },
   // いいね！は3段階（♥の数で段階が分かるようにする）
-  { id: 'popular', cat: 'social', mark: '♥', name: '人気者', desc: '公開した車に、いいね！が合計10件つく', need: 10, have: (s) => s.likes },
-  { id: 'popular50', cat: 'social', mark: '♥♥', name: '大人気', desc: '公開した車に、いいね！が合計50件つく', need: 50, have: (s) => s.likes },
-  { id: 'popular100', cat: 'social', mark: '♥♥♥', name: 'スーパースター', desc: '公開した車に、いいね！が合計100件つく', need: 100, have: (s) => s.likes },
+  // 自分で押したいいね！は数えない（サーバーが「ほかの人からの数」だけを返す。v0.31〜）
+  { id: 'popular', cat: 'social', mark: '♥', name: '人気者', desc: '公開した車に、ほかの人からのいいね！が合計10件つく（自分で押したいいね！は数えません）', need: 10, have: (s) => s.likes },
+  { id: 'popular50', cat: 'social', mark: '♥♥', name: '大人気', desc: '公開した車に、ほかの人からのいいね！が合計50件つく（自分で押したいいね！は数えません）', need: 50, have: (s) => s.likes },
+  { id: 'popular100', cat: 'social', mark: '♥♥♥', name: 'スーパースター', desc: '公開した車に、ほかの人からのいいね！が合計100件つく（自分で押したいいね！は数えません）', need: 100, have: (s) => s.likes },
   { id: 'local', cat: 'social', mark: '県', name: 'ご当地', desc: '5つの都道府県で見た車を公開する（都道府県を選んで公開したものだけ）', need: 5, have: (s) => s.prefectures },
   // ----- いろいろ -----
   { id: 'night', cat: 'misc', mark: '夜', name: '夜ふかし', desc: '夜10時〜朝4時に1台登録する', need: 1, have: (s) => s.night },
@@ -3838,6 +3906,7 @@ document.getElementById('achv-close-all').addEventListener('click', () => setAll
 // 飾る実績は3つまで。飾っていないと、ほかの人には何も表示されない
 const SHOWCASE_MAX = 3;
 const BIO_MAX = 160;
+const CAPTION_MAX = 40; // 公開するときの「ひとこと」の文字数（サーバーと同じ。v0.31〜）
 
 // アイコン（画像がなければ、ニックネームの1文字目を丸に入れる）
 function avatarUrl(publicId, avatarAt) {
@@ -4119,16 +4188,17 @@ document.getElementById('profile-form').addEventListener('submit', async (event)
   }
 });
 
-// 自己紹介として使えるか（サーバーの worker.js の bioProblem と同じ確認。最後はサーバーが決める）
-function bioProblem(text) {
+// 自己紹介・ひとことに書けるか（サーバーの worker.js の textProblem と同じ確認。最後はサーバーが決める）
+function textProblem(text, label) {
   const lower = String(text || '').normalize('NFKC').toLowerCase();
   const flat = lower.replace(/[\s・._\-()（）]/g, '');
   if (!flat) return null;
-  if (/[0-9]{10,}/.test(flat)) return '自己紹介に電話番号のような長い数字は書けません';
-  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return '自己紹介にメールアドレスやURLは書けません';
-  if ([...BIO_NG_WORDS].some((w) => flat.includes(w))) return '自己紹介に使えない言葉が入っています';
+  if (/[0-9]{10,}/.test(flat)) return `${label}に電話番号のような長い数字は書けません`;
+  if (/@|https?:|www\.|\.(com|jp|net|org|io)\b/.test(lower)) return `${label}にメールアドレスやURLは書けません`;
+  if ([...BIO_NG_WORDS].some((w) => flat.includes(w))) return `${label}に使えない言葉が入っています`;
   return null;
 }
+const bioProblem = (text) => textProblem(text, '自己紹介');
 const BIO_NG_WORDS = ['死ね', '殺す', 'ころす', 'fuck', 'shit', 'セックス', 'ちんこ', 'まんこ'];
 
 

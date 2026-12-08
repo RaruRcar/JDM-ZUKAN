@@ -1949,3 +1949,23 @@ details[open] > .achv-sum::after { transform: rotate(-135deg) translate(-2px, -2
 }
 /* 管理ページ：通報されたアカウントのアイコン */
 .admin-avatar { display: block; width: 96px; height: 96px; border-radius: 50%; object-fit: cover; margin: 8px 0; background: #2a2f36; }
+
+/* ===== v0.31：公開するときの「ひとこと」 ===== */
+.post-caption {
+  margin: 4px 14px 6px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #c9d1d9;
+  word-break: break-word;
+}
+#post-content .post-caption { margin: -4px 0 10px; font-size: 15px; }
+.card-caption {
+  font-size: 12px;
+  color: #c9d1d9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.caption-edit { margin: 10px 0; }
+.caption-now { margin: 0 0 8px; line-height: 1.6; word-break: break-word; }
+.caption-form input { width: 100%; box-sizing: border-box; margin-bottom: 8px; }

@@ -121,6 +121,7 @@
           card.appendChild(el('h3', '', `${r.maker} ${r.name}`));
           card.appendChild(el('p', 'hint',
             `${r.nickname}さん ／ 公開ID ${r.publicId} ／ ${r.prefecture || '場所なし'} ／ ${r.hidden ? '非表示中' : '表示中'}`));
+          if (r.caption) card.appendChild(el('p', '', `ひとこと：${r.caption}`));
           if (r.memo) card.appendChild(el('p', '', `公開メモ：${r.memo}`));
         }
         const reasons = Object.entries(r.reasons || {})
@@ -147,6 +148,7 @@
         };
         if (r.exists) {
           add('問題なし（表示に戻す）', 'restore', 'is-primary', 'この投稿を表示に戻し、通報の記録を消します。よろしいですか？');
+          if (r.caption || r.memo) add('ひとこと・メモだけ消す', 'clear-text', '', 'ひとことと公開メモを消して、投稿を表示に戻します（写真はそのまま）。よろしいですか？');
           add('この投稿を削除', 'delete', 'danger', 'この投稿を削除します（持ち主の図鑑のバックアップからも消えます）。元に戻せません。よろしいですか？');
           add('この人を利用停止', 'ban', 'danger', 'この人の公開を停止し、公開中の投稿を全部非公開にします。よろしいですか？');
         } else {

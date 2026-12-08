@@ -18,12 +18,12 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="図鑑が並ぶ本棚の真ん中に、車図鑑が1冊">
   <meta name="twitter:card" content="summary_large_image">
-  <!-- ?v=0.30 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <!-- ?v=0.31 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
   <!-- 見出しの「車図鑑」だけに使う明朝体（Google Fonts）。text= で3文字分だけ読み込むので軽い。読めなくても端末の明朝体で表示される -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&text=%E8%BB%8A%E5%9B%B3%E9%91%91&display=swap">
-  <link rel="stylesheet" href="style.css?v=0.30">
+  <link rel="stylesheet" href="style.css?v=0.31">
 </head>
 <body>
   <header class="app-header">
@@ -52,7 +52,7 @@
       <li><a href="terms.html#contact">お問い合わせ・削除のご依頼</a></li>
     </ul>
     <!-- 版の番号（スマホで最新版が開けているかの確認用） -->
-    <p class="menu-version">試作版 v0.30</p>
+    <p class="menu-version">試作版 v0.31</p>
   </nav>
 
   <main>
@@ -360,6 +360,7 @@
           <label class="check"><input type="radio" name="reason" value="face"><span>人の顔・家・個人が分かるものが写っている</span></label>
           <label class="check"><input type="radio" name="reason" value="mine"><span>自分（自分の車）が写っているので消してほしい</span></label>
           <label class="check"><input type="radio" name="reason" value="notcar"><span>車と関係ない・不適切な写真</span></label>
+          <label class="check"><input type="radio" name="reason" value="text"><span>ひとこと・メモが不適切（悪口・連絡先・場所が分かることなど）</span></label>
           <label class="check"><input type="radio" name="reason" value="other"><span>その他</span></label>
           <label>くわしく（なくてもよい）<input type="text" name="comment" maxlength="300" placeholder="例：右下に別の車のナンバーが写っている"></label>
           <p class="hint small">上の3つの理由の通報は、確認が終わるまで投稿をすぐ非表示にします。</p>
@@ -450,8 +451,8 @@
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.30"></script>
+  <script src="app.js?v=0.31"></script>
   <!-- ログインの仕組み（Firebase）。type="module" なので app.js のあとに動く -->
-  <script type="module" src="auth.js?v=0.30"></script>
+  <script type="module" src="auth.js?v=0.31"></script>
 </body>
 </html>
