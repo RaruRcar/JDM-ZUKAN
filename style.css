@@ -2065,3 +2065,13 @@ details[open] > .achv-sum::after { transform: rotate(-135deg) translate(-2px, -2
 .share-buttons .big-button[hidden] { display: none; }
 .share-buttons a.small-button { display: flex; align-items: center; justify-content: center; text-decoration: none; text-align: center; }
 .share-close { display: block; width: 100%; margin-top: 4px; }
+
+/* ===== v0.34：共有の図鑑ページ・AIの使用量 ===== */
+.spec-sources { margin: 0 0 12px; padding-left: 1.2em; line-height: 1.7; font-size: 13px; word-break: break-all; }
+.spec-sources a { color: #9ecbff; }
+.spec-report-form { margin-top: 10px; }
+.spec-report-form textarea { width: 100%; box-sizing: border-box; }
+#spec-json { width: 100%; box-sizing: border-box; margin: 8px 0; font-family: monospace; font-size: 12px; }
+.usage-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+.usage-table th, .usage-table td { border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: right; }
+.usage-table th:nth-child(-n+2), .usage-table td:nth-child(-n+2) { text-align: left; }

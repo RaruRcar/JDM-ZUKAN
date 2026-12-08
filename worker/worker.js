@@ -11,6 +11,8 @@
 // 誰でも使える機能：
 //   ・GET  /feed, /u/公開ID, /e/記録ID, /photo/記録ID … みんなの投稿・その人の図鑑・1台分・写真
 //   ・GET  /avatar/公開ID              … プロフィールのアイコン
+//   ・POST /spec-report                … 共有の図鑑ページのまちがいを報告する（ログイン不要）
+//   ・POST /admin/spec-import           … 図鑑ページをまとめて取り込む（管理者）
 //   ・POST /my/follow, /my/following, /my/feed-following … フォローする・やめる、フォロー中の人、フォロー中の人の投稿
 //   ・POST /report, /contact           … 通報・お問い合わせ
 // 管理者だけの機能（ADMIN_TOKEN という秘密の合言葉が必要）：
@@ -116,7 +118,7 @@ async function handleIdentify(request, env, cors) {
     { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: toBase64(bytes) } },
     { type: 'text', text: IDENTIFY_PROMPT },
   ];
-  return callClaude(env, cors, content, IDENTIFY_SCHEMA, 1500);
+  return callClaude(env, cors, content, IDENTIFY_SCHEMA, 1500, {}, 'identify');
 }
 
 
@@ -194,15 +196,8 @@ const SPEC_SCHEMA = {
   additionalProperties: false,
 };
 
-async function handleSpec(request, env, cors) {
-  const type = request.headers.get('Content-Type') || '';
-  if (!type.startsWith('application/json')) {
-    return json({ error: 'JSONで送ってください' }, 415, cors);
-  }
-  const input = await request.json().catch(() => null);
-  if (!input || typeof input.maker !== 'string' || typeof input.name !== 'string') {
-    return json({ error: 'メーカーと車名が必要です' }, 400, cors);
-  }
+// input は入口で読んだもの（共有の図鑑ページを探すために、先に読んでいる）
+async function handleSpec(input, env, cors) {
   // 送られてきた文字は短く切ってから使う（長すぎる文字列で料金が増えるのを防ぐ）
   const clip = (value) => String(value || '').slice(0, 60);
   const car = [
@@ -213,9 +208,139 @@ async function handleSpec(request, env, cors) {
     `年代：${clip(input.years) || '不明'}`,
   ].join('／');
   const content = [{ type: 'text', text: SPEC_PROMPT.replace('{CAR}', car) }];
+  const answer = await askClaude(env, content, SPEC_SCHEMA, 3500, 'spec');
+  if (answer.error) return json(answer.error, answer.status, cors);
+  // メーカー＋車名＋型式がそろっていれば、共有の図鑑ページとして保存する（v0.34〜）
+  // 「作り直す」（fresh）のときは、すでにある共有ページは上書きしない（その人の分だけ作り直す）
+  const shared = await storeSharedSpec(env, input, answer.result, answer.model, { overwrite: false });
   // ratingScale：採点が100点満点であることをアプリに伝える（以前の版は5段階だったため）
   // specVersion：2＝評価の根拠と中古相場が入った版（v0.15〜）
-  return callClaude(env, cors, content, SPEC_SCHEMA, 3500, { ratingScale: 100, specVersion: 2 });
+  return json({ model: answer.model, usage: answer.usage, result: answer.result, ratingScale: 100, specVersion: 2, shared }, 200, cors);
+}
+
+// ===== 共有の図鑑ページ（v0.34〜）=====
+// 同じ車種の図鑑ページは、1回だけAIに作ってもらい、みんなで使い回す（2人目からは0円）。
+// 「同じ車種」は、メーカーと型式が完全に一致し、車名の片方がもう片方を含むとき（例：「スカイラインGT-R」と「GT-R」）。
+// 型式がない車は使い回さない（世代のちがう車をまちがえて同じにしないため）。
+// 型式の前の排ガス規制の記号（GF-、E-、CBA-、3BA- など）は外して比べる。「GF-BNR34」と「BNR34」は同じ
+function specCodeOf(code) {
+  const raw = String(code || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const stripped = raw.replace(/^[0-9a-z]{1,3}[-‐－](?=[0-9a-z]{3,})/, '');
+  const c = normalizeText(stripped);
+  if (c.length < 2 || c.length > 40 || /不明|unknown|なし/.test(c)) return '';
+  return c;
+}
+const specNameOf = (maker, name) => normalizeText(stripMaker(maker, name));
+const specIdOf = (makerKey, code, nameKey) => `${makerKey}|${code}|${nameKey}`;
+
+async function findSharedSpec(env, input) {
+  if (!env.DB) return null;
+  const makerKey = normalizeMaker(input.maker);
+  const code = specCodeOf(input.model_code);
+  const nameKey = specNameOf(input.maker, input.name);
+  if (!makerKey || !code || nameKey.length < 2) return null;
+  const { results } = await env.DB.prepare('SELECT * FROM specs WHERE maker_key = ? AND code = ?').bind(makerKey, code).all();
+  const matches = results.filter((r) => r.name_key && (r.name_key === nameKey || r.name_key.includes(nameKey) || nameKey.includes(r.name_key)));
+  if (matches.length === 0) return null;
+  // 車名がぴったり同じものを先に。なければ、車名の長い（くわしい）ものを使う
+  matches.sort((a, b) => Number(b.name_key === nameKey) - Number(a.name_key === nameKey) || b.name_key.length - a.name_key.length);
+  return matches[0];
+}
+
+async function storeSharedSpec(env, input, result, model, { overwrite, source = 'ai', sources = [] }) {
+  if (!env.DB) return null;
+  const makerKey = normalizeMaker(input.maker);
+  const code = specCodeOf(input.model_code);
+  const nameKey = specNameOf(input.maker, input.name);
+  if (!makerKey || !code || nameKey.length < 2) return null;
+  const id = specIdOf(makerKey, code, nameKey);
+  // 上書きしないとき（AIが作ったとき）に、同じ車種のページがもうあれば、共有ページは今のまま。
+  // 作り直した人の分は、その人だけのもの（共有の印は付けない）
+  if (!overwrite && await findSharedSpec(env, input)) return null;
+  const now = Date.now();
+  const data = JSON.stringify({ result, sources });
+  const sql = overwrite
+    ? `INSERT INTO specs (id, maker_key, code, name_key, maker, name, model_code, data, source, model, created_at, updated_at, hits, reports)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+       ON CONFLICT(id) DO UPDATE SET maker = excluded.maker, name = excluded.name, model_code = excluded.model_code, data = excluded.data,
+         source = excluded.source, model = excluded.model, updated_at = excluded.updated_at, reports = 0`
+    : `INSERT OR IGNORE INTO specs (id, maker_key, code, name_key, maker, name, model_code, data, source, model, created_at, updated_at, hits, reports)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`;
+  await env.DB.prepare(sql).bind(id, makerKey, code, nameKey, clip(input.maker, 30), clip(input.name, 60), clip(input.model_code, 40),
+    data, source, model || '', now, now).run();
+  const row = await env.DB.prepare('SELECT source, updated_at FROM specs WHERE id = ?').bind(id).first();
+  return row ? { id, source: row.source, at: row.updated_at } : null;
+}
+
+// 共有の図鑑ページを、アプリに返す形にする
+function sharedSpecResponse(row) {
+  const data = JSON.parse(row.data);
+  return {
+    model: row.model, usage: null, result: data.result, ratingScale: 100, specVersion: 2,
+    shared: { id: row.id, source: row.source, at: row.updated_at, hit: true },
+    sources: Array.isArray(data.sources) ? data.sources : [],
+  };
+}
+
+// POST /spec-report { id, comment } … 共有の図鑑ページのまちがいを報告する（ログイン不要）
+async function handleSpecReport(request, env, cors) {
+  const body = await request.json().catch(() => null);
+  const id = String(body?.id || '').slice(0, 200);
+  const row = id && await env.DB.prepare('SELECT maker, name, model_code FROM specs WHERE id = ?').bind(id).first();
+  if (!row) return json({ error: '報告する図鑑ページが見つかりません（作り直されたかもしれません）' }, 404, cors);
+  const comment = clip(body.comment, 300);
+  if (!comment) return json({ error: 'どこがまちがっているかを書いてください' }, 400, cors);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const limit = await countDaily(env, `report:${await hashText(ip)}`, REPORT_PER_DAY);
+  if (!limit.ok) return json({ error: limit.message }, 429, cors);
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO spec_reports (spec_id, comment, at) VALUES (?, ?, ?)').bind(id, comment, Date.now()),
+    env.DB.prepare('UPDATE specs SET reports = reports + 1 WHERE id = ?').bind(id),
+  ]);
+  await notifyAdmin(env, 'spec-report', `📘 図鑑ページのまちがいが報告されました（${row.maker} ${row.name} ${row.model_code}）`);
+  return json({ ok: true }, 200, cors);
+}
+
+// 取り込む図鑑ページの中身が、アプリで表示できる形かを確かめる（足りない・形がちがうときは理由を返す）
+function specResultProblem(r) {
+  if (!r || typeof r !== 'object') return 'result がありません';
+  if (typeof r.summary !== 'string' || !r.summary) return 'summary がありません';
+  if (!Array.isArray(r.highlights) || r.highlights.some((h) => typeof h !== 'string')) return 'highlights の形がちがいます';
+  if (!r.specs || typeof r.specs !== 'object') return 'specs がありません';
+  const missing = SPEC_FIELDS.filter((k) => typeof r.specs[k] !== 'string');
+  if (missing.length) return `specs に ${missing.join('・')} がありません`;
+  const axes = ['speed', 'economy', 'ease', 'practicality', 'rarity'];
+  if (!r.ratings || axes.some((k) => !Number.isInteger(r.ratings[k]) || r.ratings[k] < 0 || r.ratings[k] > 100)) return 'ratings は0〜100の整数で5つ必要です';
+  if (!r.rating_reasons || axes.some((k) => typeof r.rating_reasons[k] !== 'string')) return 'rating_reasons が5つ必要です';
+  if (typeof r.on_sale_new !== 'boolean') return 'on_sale_new は true か false です';
+  for (const k of ['price_used', 'price_used_note', 'uncertain']) if (typeof r[k] !== 'string') return `${k} がありません`;
+  return null;
+}
+// 出典の形をそろえる（http(s) の住所と題名だけ。10件まで）
+function cleanSources(list) {
+  return (Array.isArray(list) ? list : []).map((s) => ({ title: clip(s?.title, 120), url: String(s?.url || '').slice(0, 500) }))
+    .filter((s) => /^https?:\/\//.test(s.url)).slice(0, 10);
+}
+
+// POST /admin/spec-import { adminToken, items: [{ maker, name, model_code, result, sources }] }
+// 運営が調べて作った図鑑ページを、まとめて共有ページに入れる（同じ車種があれば上書き）。1回に50台まで
+async function handleAdminSpecImport(request, env, cors) {
+  const body = await request.json().catch(() => null);
+  if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (items.length === 0 || items.length > 50) return json({ error: '1回に取り込めるのは1〜50台です' }, 400, cors);
+  const done = [];
+  const skipped = [];
+  for (const [index, item] of items.entries()) {
+    const label = `${index + 1}台目（${clip(item?.maker, 30)} ${clip(item?.name, 60)} ${clip(item?.model_code, 40)}）`;
+    if (!item || typeof item.maker !== 'string' || typeof item.name !== 'string') { skipped.push(`${label}：メーカーと車名が必要です`); continue; }
+    if (!specCodeOf(item.model_code)) { skipped.push(`${label}：型式がありません（型式がない車は共有できません）`); continue; }
+    const problem = specResultProblem(item.result);
+    if (problem) { skipped.push(`${label}：${problem}`); continue; }
+    const shared = await storeSharedSpec(env, item, item.result, 'seed', { overwrite: true, source: 'seed', sources: cleanSources(item.sources) });
+    if (shared) done.push(shared.id); else skipped.push(`${label}：保存できませんでした`);
+  }
+  return json({ ok: true, imported: done.length, skipped }, 200, cors);
 }
 
 
@@ -258,7 +383,8 @@ export default {
 
     // ログインしなくても使える機能（通報・お問い合わせ・管理者）
     const openRoutes = {
-      '/report': handleReport, '/report-user': handleReportUser, '/contact': handleContact, '/error': handleError,
+      '/report': handleReport, '/report-user': handleReportUser, '/contact': handleContact, '/error': handleError, '/spec-report': handleSpecReport,
+      '/admin/spec-import': handleAdminSpecImport,
       '/admin/list': handleAdminList, '/admin/photo': handleAdminPhoto, '/admin/avatar': handleAdminAvatar, '/admin/action': handleAdminAction,
     };
     if (openRoutes[path]) {
@@ -289,6 +415,27 @@ export default {
     if (path !== '/spec' && path !== '/' && path !== '/identify') {
       return json({ error: 'その機能はありません' }, 404, cors);
     }
+    // 図鑑ページ：先に共有の図鑑ページを探す。あれば、AIを呼ばずに返す（回数も数えない。v0.34〜）
+    let specInput = null;
+    if (path === '/spec') {
+      if (!(request.headers.get('Content-Type') || '').startsWith('application/json')) {
+        return json({ error: 'JSONで送ってください' }, 415, cors);
+      }
+      specInput = await request.json().catch(() => null);
+      if (!specInput || typeof specInput.maker !== 'string' || typeof specInput.name !== 'string') {
+        return json({ error: 'メーカーと車名が必要です' }, 400, cors);
+      }
+      if (env.DB && !specInput.fresh) {
+        await ensureSchema(env);
+        const row = await findSharedSpec(env, specInput);
+        if (row) {
+          const done = env.DB.prepare('UPDATE specs SET hits = hits + 1 WHERE id = ?').bind(row.id).run()
+            .then(() => recordUsage(env, 'spec-shared', row.model, { input_tokens: 0, output_tokens: 0 }));
+          if (env.ctx) env.ctx.waitUntil(done); else await done;
+          return json(sharedSpecResponse(row), 200, cors);
+        }
+      }
+    }
     if (!env.ANTHROPIC_API_KEY) {
       return json({ error: 'サーバーに ANTHROPIC_API_KEY が設定されていません' }, 500, cors);
     }
@@ -300,7 +447,10 @@ export default {
     }
     const remainingCors = { ...cors, 'X-Remaining-Today': String(limit.remaining) };
 
-    if (path === '/spec') return handleSpec(request, env, remainingCors);
+    if (path === '/spec') {
+      if (env.DB) await ensureSchema(env);
+      return handleSpec(specInput, env, remainingCors);
+    }
     return handleIdentify(request, env, remainingCors);
   },
 };
@@ -361,8 +511,17 @@ async function hashText(text, length = 16) {
 
 // ===== 共通の部品 =====
 
-// Claude API を呼んで、決まった形のJSONの答えを返す関数
-async function callClaude(env, cors, content, schema, maxTokens, extra = {}) {
+// Claude API を呼んで、決まった形のJSONの答えを返す関数（答えをそのままアプリに返す）
+async function callClaude(env, cors, content, schema, maxTokens, extra = {}, kind = 'identify') {
+  const answer = await askClaude(env, content, schema, maxTokens, kind);
+  if (answer.error) return json(answer.error, answer.status, cors);
+  // 使ったトークン数も返す（料金の確認用）
+  return json({ model: answer.model, usage: answer.usage, result: answer.result, ...extra }, 200, cors);
+}
+
+// Claude API を呼んで { model, usage, result } を返す。失敗したら { error: {…}, status }
+// 使ったトークン数は、日ごとに記録しておく（管理ページで本当の費用を見るため。v0.34〜）
+async function askClaude(env, content, schema, maxTokens, kind) {
   const model = env.MODEL || DEFAULT_MODEL;
   const aiResponse = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -381,12 +540,13 @@ async function callClaude(env, cors, content, schema, maxTokens, extra = {}) {
   });
   const aiData = await aiResponse.json().catch(() => null);
 
+  if (aiData?.usage) await recordUsage(env, kind, model, aiData.usage); // 失敗しても、使った分は記録する
   if (!aiResponse.ok) {
     const message = aiData?.error?.message || `HTTP ${aiResponse.status}`;
-    return json({ error: `AIの呼び出しに失敗しました：${message}` }, 502, cors);
+    return { error: { error: `AIの呼び出しに失敗しました：${message}` }, status: 502 };
   }
   if (aiData?.stop_reason === 'refusal' || aiData?.stop_reason === 'max_tokens') {
-    return json({ error: `AIが答えを最後まで出せませんでした（${aiData.stop_reason}）` }, 502, cors);
+    return { error: { error: `AIが答えを最後まで出せませんでした（${aiData.stop_reason}）` }, status: 502 };
   }
 
   // AIの答え（JSONの文字列）を取り出して、読める形に変換する
@@ -398,10 +558,34 @@ async function callClaude(env, cors, content, schema, maxTokens, extra = {}) {
   try {
     result = JSON.parse(text);
   } catch {
-    return json({ error: 'AIの答えを読み取れませんでした', raw: text.slice(0, 500) }, 502, cors);
+    return { error: { error: 'AIの答えを読み取れませんでした', raw: text.slice(0, 500) }, status: 502 };
   }
-  // 使ったトークン数も返す（料金の確認用）
-  return json({ model, usage: aiData.usage, result, ...extra }, 200, cors);
+  return { model, usage: aiData.usage, result };
+}
+
+// ----- AIの使用量の記録（v0.34〜）-----
+// 日本時間の日付・種類（identify＝車の判定、spec＝図鑑ページ、spec-shared＝共有ページを使い回した回数）ごとに、回数とトークン数を足していく
+// 料金表（100万トークンあたりのドル）。モデルを変えたら、ここも見直す
+const PRICE_PER_MTOK = {
+  'claude-sonnet-5-5': { input: 2, output: 10 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5 },
+  'claude-opus-5-5': { input: 4, output: 20 },
+};
+const DEFAULT_USD_JPY = 157; // 円に直すときの目安。Cloudflare の変数 USD_JPY で変えられる
+const jstDay = () => new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+async function recordUsage(env, kind, model, usage) {
+  if (!env.DB) return;
+  try {
+    await ensureSchema(env);
+    const input = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+    await env.DB.prepare(
+      `INSERT INTO usage_daily (day, kind, model, calls, input_tokens, output_tokens) VALUES (?, ?, ?, 1, ?, ?)
+       ON CONFLICT(day, kind, model) DO UPDATE SET calls = calls + 1, input_tokens = input_tokens + excluded.input_tokens,
+         output_tokens = output_tokens + excluded.output_tokens`,
+    ).bind(jstDay(), kind, model || '', input, usage.output_tokens || 0).run();
+  } catch {
+    // 記録できなくても、アプリの動きは止めない
+  }
 }
 
 // 許可したページにだけ、ブラウザからの受け取りを認めるための設定
@@ -653,6 +837,18 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS follows (
      uid TEXT NOT NULL, followed_uid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (uid, followed_uid))`,
   'CREATE INDEX IF NOT EXISTS follows_followed ON follows(followed_uid)',
+  // 共有の図鑑ページ（v0.34〜）。id は「メーカー|型式|車名」の見分け用の名前。source は ai（AIが作った）か seed（運営が調べて取り込んだ）
+  `CREATE TABLE IF NOT EXISTS specs (
+     id TEXT PRIMARY KEY, maker_key TEXT NOT NULL, code TEXT NOT NULL, name_key TEXT NOT NULL,
+     maker TEXT NOT NULL, name TEXT NOT NULL, model_code TEXT NOT NULL, data TEXT NOT NULL,
+     source TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+     hits INTEGER NOT NULL DEFAULT 0, reports INTEGER NOT NULL DEFAULT 0)`,
+  'CREATE INDEX IF NOT EXISTS specs_lookup ON specs(maker_key, code)',
+  `CREATE TABLE IF NOT EXISTS spec_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, spec_id TEXT NOT NULL, comment TEXT NOT NULL, at INTEGER NOT NULL)`,
+  // AIの使用量（日ごと・種類ごと・モデルごと）
+  `CREATE TABLE IF NOT EXISTS usage_daily (
+     day TEXT NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,
+     input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind, model))`,
   // アカウントの通報（投稿の通報 reports と同じ形）
   `CREATE TABLE IF NOT EXISTS user_reports (
      public_id TEXT PRIMARY KEY, reasons TEXT NOT NULL, reporters TEXT NOT NULL, comments TEXT NOT NULL,
@@ -1584,7 +1780,44 @@ async function handleAdminList(request, env, cors) {
     })),
     contacts,
     reasonNames: REPORT_REASONS,
+    ...(await adminSpecInfo(env)),
   }, 200, cors);
+}
+
+// 管理ページ用：まちがいを報告された共有の図鑑ページ、共有ページの数、AIの使用量（この14日）
+async function adminSpecInfo(env) {
+  const { results: reported } = await env.DB.prepare(
+    `SELECT id, maker, name, model_code, source, model, reports, hits, updated_at, data FROM specs WHERE reports > 0
+     ORDER BY updated_at DESC LIMIT 50`,
+  ).all();
+  const { results: comments } = await env.DB.prepare(
+    `SELECT spec_id, comment, at FROM spec_reports WHERE spec_id IN (SELECT id FROM specs WHERE reports > 0) ORDER BY at DESC LIMIT 300`,
+  ).all();
+  const counts = await env.DB.prepare(
+    `SELECT COUNT(*) AS pages, COALESCE(SUM(hits), 0) AS hits, COALESCE(SUM(CASE WHEN source = 'seed' THEN 1 ELSE 0 END), 0) AS seeds FROM specs`,
+  ).first();
+  const since = new Date(Date.now() + 9 * 60 * 60 * 1000 - 13 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const { results: usage } = await env.DB.prepare(
+    'SELECT day, kind, model, calls, input_tokens, output_tokens FROM usage_daily WHERE day >= ? ORDER BY day DESC, kind',
+  ).bind(since).all();
+  const usdJpy = Number(env.USD_JPY) || DEFAULT_USD_JPY;
+  const costOf = (u) => {
+    const price = PRICE_PER_MTOK[u.model];
+    return price ? (u.input_tokens * price.input + u.output_tokens * price.output) / 1e6 : null;
+  };
+  return {
+    specReports: reported.map((r) => {
+      let summary = '';
+      try { summary = JSON.parse(r.data).result?.summary || ''; } catch { /* 読めなくてもよい */ }
+      return {
+        id: r.id, maker: r.maker, name: r.name, modelCode: r.model_code, source: r.source, reports: r.reports, hits: r.hits,
+        updatedAt: r.updated_at, summary, comments: comments.filter((c) => c.spec_id === r.id).slice(0, 10),
+      };
+    }),
+    specStats: counts,
+    usage: usage.map((u) => ({ ...u, usd: costOf(u) })),
+    usdJpy,
+  };
 }
 
 // POST /admin/photo { entryId } … 非表示の写真も見る
@@ -1617,6 +1850,17 @@ async function handleAdminAction(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
   const { action, entryId } = body;
+  // spec-delete … 共有の図鑑ページを消す（次にその車種を開いた人のときに、AIが作り直す。v0.34〜）
+  // spec-ok     … 共有の図鑑ページは問題なし。まちがいの報告を消す
+  if (action === 'spec-delete' || action === 'spec-ok') {
+    const specId = String(body.specId || '').slice(0, 200);
+    const batch = [env.DB.prepare('DELETE FROM spec_reports WHERE spec_id = ?').bind(specId)];
+    batch.push(action === 'spec-delete'
+      ? env.DB.prepare('DELETE FROM specs WHERE id = ?').bind(specId)
+      : env.DB.prepare('UPDATE specs SET reports = 0 WHERE id = ?').bind(specId));
+    await env.DB.batch(batch);
+    return json({ ok: true }, 200, cors);
+  }
   // clear-errors … エラーの記録を全部消す（直し終わったとき）
   if (action === 'clear-errors') {
     await env.DB.prepare('DELETE FROM errors').run();

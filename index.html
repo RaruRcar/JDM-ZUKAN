@@ -27,12 +27,12 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="車図鑑">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <!-- ?v=0.33 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
+  <!-- ?v=0.34 は「版の番号」。番号を変えると、スマホが古いファイルを使い回さずに新しいものを読み込む -->
   <!-- 見出しの「車図鑑」だけに使う明朝体（Google Fonts）。text= で3文字分だけ読み込むので軽い。読めなくても端末の明朝体で表示される -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho+B1:wght@800&text=%E8%BB%8A%E5%9B%B3%E9%91%91&display=swap">
-  <link rel="stylesheet" href="style.css?v=0.33">
+  <link rel="stylesheet" href="style.css?v=0.34">
 </head>
 <body>
   <header class="app-header">
@@ -61,7 +61,7 @@
       <li><a href="terms.html#contact">お問い合わせ・削除のご依頼</a></li>
     </ul>
     <!-- 版の番号（スマホで最新版が開けているかの確認用） -->
-    <p class="menu-version">試作版 v0.33</p>
+    <p class="menu-version">試作版 v0.34</p>
   </nav>
 
   <main>
@@ -483,8 +483,8 @@
   <!-- エラーが起きたときに、内容をスマホの画面に表示する場所（スマホでは開発者ツールが見られないため） -->
   <p id="error-box" class="error-box" hidden></p>
 
-  <script src="app.js?v=0.33"></script>
+  <script src="app.js?v=0.34"></script>
   <!-- ログインの仕組み（Firebase）。type="module" なので app.js のあとに動く -->
-  <script type="module" src="auth.js?v=0.33"></script>
+  <script type="module" src="auth.js?v=0.34"></script>
 </body>
 </html>

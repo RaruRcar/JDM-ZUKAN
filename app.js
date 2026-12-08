@@ -1302,6 +1302,7 @@ async function makeSpec(forceAi) {
         model_code: entry.model_code,
         period: entry.period,
         years: entry.years,
+        fresh: Boolean(forceAi), // 「作り直す」のときは、共有の図鑑ページを使わずにAIに作ってもらう
       }),
       signal: controller.signal,
     });
@@ -1317,14 +1318,21 @@ async function makeSpec(forceAi) {
       specVersion: data.specVersion || 1, // 2＝評価の根拠と中古相場がある版
       createdAt: new Date().toISOString(),
       basedOn: entry.kind === 'replica' && entry.base ? entry.base : '', // 元の車のデータで作ったとき
+      // 共有の図鑑ページ（v0.34〜）：{ id, source（ai＝AIが作った・seed＝運営が調べて作った）, hit（使い回した） }
+      shared: data.shared || null,
+      sources: Array.isArray(data.sources) ? data.sources : [],
     };
     entry.dirty = true; // サーバーにも送る
     await dbPut(entry); // 作った図鑑データを記録に保存する（次からはAIを呼ばない）
     cloudSyncSoon();
     const remaining = response.headers.get('X-Remaining-Today');
-    specStatus.textContent = remaining !== null ? `AIの今日の残り回数：${remaining}回` : '';
+    if (data.shared?.hit) {
+      specStatus.textContent = '同じ車種の共有の図鑑ページがあったので、それを使いました（AIは使っていないので0円）。';
+    } else {
+      specStatus.textContent = remaining !== null ? `AIの今日の残り回数：${remaining}回` : '';
+    }
     renderSpec(entry);
-    showToast('図鑑ページを作りました');
+    showToast(data.shared?.hit ? '共有の図鑑ページを使いました' : '図鑑ページを作りました');
   } catch (error) {
     specStatus.textContent = error.name === 'AbortError'
       ? '時間がかかりすぎたので中止しました。もう一度試してください。'
@@ -1360,10 +1368,13 @@ function renderSpec(entry) {
   const original = entry.spec.aiResult || null; // 手で直す前のAIの値（直したことがあるときだけ）
   const edited = editedParts(entry.spec);
 
-  // 注意書き（AIが作った下書きであること）
+  // 注意書き（AIが作った下書きか、運営が資料を調べて作ったものか）
   specContent.appendChild(makeElement('p', 'ai-notice',
-    'このページの内容はAIが作った下書きです。数値が間違っていることがあります。' +
-    '「不明」はAIが確かな情報を持っていなかった項目です。' +
+    (entry.spec.shared?.source === 'seed'
+      ? 'このページは、運営が資料を調べて作ったものです（下に出典があります）。それでも数値が間違っていることがあります。' +
+        '「不明」は確かな資料が見つからなかった項目です。'
+      : 'このページの内容はAIが作った下書きです。数値が間違っていることがあります。' +
+        '「不明」はAIが確かな情報を持っていなかった項目です。') +
     (original ? '「✎」の付いた値は、あなたが手で直した値です。' : '')));
   if (entry.spec.basedOn) {
     specContent.appendChild(makeElement('p', 'hint',
@@ -1443,9 +1454,31 @@ function renderSpec(entry) {
     specContent.appendChild(makeElement('p', 'hint', spec.uncertain));
   }
 
+  // 出典（運営が調べて作った図鑑ページにだけある）
+  const sources = (entry.spec.sources || []).filter((src) => /^https?:\/\//.test(src.url || ''));
+  if (sources.length > 0) {
+    specContent.appendChild(makeElement('h3', 'section-title', '出典'));
+    const ul = makeElement('ul', 'spec-sources');
+    sources.forEach((src) => {
+      const li = makeElement('li', '');
+      const a = makeElement('a', '', src.title || src.url);
+      a.href = src.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      li.appendChild(a);
+      ul.appendChild(li);
+    });
+    specContent.appendChild(ul);
+  }
+
   // 作った日・料金と、直す／戻す／作り直すボタン
   const footer = makeElement('div', 'spec-footer');
-  const madeBy = entry.spec.reused ? '同じ車種のデータを使い回し（0円）' : makeUsageText(entry.spec.model, entry.spec.usage);
+  const shared = entry.spec.shared;
+  const madeBy = shared?.source === 'seed'
+    ? '運営が資料を調べて作った共有の図鑑ページ（0円）'
+    : shared?.hit
+      ? '同じ車種の人と共有している図鑑ページ（AIが作ったもの・0円）'
+      : entry.spec.reused ? '同じ車種のデータを使い回し（0円）' : makeUsageText(entry.spec.model, entry.spec.usage);
   footer.appendChild(makeElement('p', 'hint small', `作成：${formatDate(entry.spec.createdAt)}／${madeBy}` +
     (entry.spec.editedAt ? `／手で直した日：${formatDate(entry.spec.editedAt)}` : '')));
   const row = makeElement('div', 'button-row');
@@ -1471,8 +1504,58 @@ function renderSpec(entry) {
     if (window.confirm(`AIで作り直します（1〜2円ほどかかります）。${lost}よろしいですか？`)) makeSpec(true);
   });
   row.appendChild(redo);
+  // 共有の図鑑ページなら、まちがいを運営に報告できる（v0.34〜）
+  if (shared?.id) {
+    const reportButton = makeElement('button', 'small-button', 'まちがいを報告');
+    reportButton.addEventListener('click', () => openSpecReport(footer, shared.id));
+    row.appendChild(reportButton);
+  }
   footer.appendChild(row);
+  if (shared?.id) footer.appendChild(makeElement('p', 'hint small', 'この図鑑ページは、同じ車種を登録したほかの人とも共有しています。まちがいを見つけたら「まちがいを報告」から教えてください。'));
   specContent.appendChild(footer);
+}
+
+// 共有の図鑑ページのまちがいを報告する（ログインしていなくてもできる）
+function openSpecReport(footer, specId) {
+  if (footer.querySelector('.spec-report-form')) return;
+  const form = makeElement('form', 'spec-report-form');
+  const label = makeElement('label', '', 'どこがまちがっていますか？（300文字まで）');
+  const text = document.createElement('textarea');
+  text.rows = 3;
+  text.maxLength = 300;
+  text.placeholder = '例：最高出力は280馬力ではなく、後期型は260馬力です';
+  label.appendChild(text);
+  const row = makeElement('div', 'button-row');
+  const cancel = makeElement('button', 'small-button', 'やめる');
+  cancel.type = 'button';
+  cancel.addEventListener('click', () => form.remove());
+  const send = makeElement('button', 'small-button is-primary', '報告する');
+  send.type = 'submit';
+  row.append(cancel, send);
+  const status = makeElement('p', 'hint small');
+  form.append(label, row, status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const comment = text.value.trim();
+    if (!comment) { status.textContent = 'どこがまちがっているかを書いてください。'; return; }
+    send.disabled = true;
+    try {
+      const response = await fetch(new URL('spec-report', WORKER_URL), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: specId, comment }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || `送れませんでした（${response.status}）`);
+      form.remove();
+      showToast('報告しました。運営が確かめて直します。ありがとうございます');
+    } catch (error) {
+      status.textContent = error.message;
+      send.disabled = false;
+    }
+  });
+  footer.appendChild(form);
+  text.focus();
 }
 
 // 中古車の相場の欄（相場、注意書き、最新の相場を調べるリンク）

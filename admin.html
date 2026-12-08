@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>管理｜車図鑑</title>
-  <link rel="stylesheet" href="style.css?v=0.30">
+  <link rel="stylesheet" href="style.css?v=0.34">
 </head>
 <body>
   <header class="app-header is-plain">
@@ -42,6 +42,23 @@
     <p class="hint small">利用者のスマホで起きたエラーです。同じエラーは1つにまとめて回数を数えます。直し終わったら消してください。</p>
     <div id="errors"></div>
     <button id="clear-errors" class="small-button" hidden>エラーの記録を全部消す</button>
+
+    <!-- 共有の図鑑ページ（v0.34〜）：まちがいの報告、まとめて取り込み -->
+    <h2>共有の図鑑ページ <small id="spec-count" class="count"></small></h2>
+    <p id="spec-stats" class="hint">読み込むと表示します。</p>
+    <h3 class="section-title">まちがいを報告されたページ</h3>
+    <div id="spec-reports"></div>
+    <h3 class="section-title">まとめて取り込む</h3>
+    <p class="hint small">運営が調べて作った図鑑ページのファイル（JSON。1回に50台まで）を選ぶか、中身を貼り付けて「取り込む」を押します。同じ車種（メーカー・型式・車名）のページがあれば、上書きします。</p>
+    <input type="file" id="spec-file" accept=".json,application/json">
+    <textarea id="spec-json" rows="6" placeholder='[{"maker":"日産","name":"スカイラインGT-R","model_code":"BNR34","result":{…},"sources":[{"title":"…","url":"https://…"}]}]'></textarea>
+    <button id="spec-import" class="small-button is-primary">取り込む</button>
+    <p id="spec-import-status" class="hint"></p>
+
+    <!-- AIの使用量（v0.34〜）。AIの返事に付いてくる、実際に使ったトークン数から計算する -->
+    <h2>AIの使用量（この14日）</h2>
+    <p class="hint small">金額は、料金表（100万トークンあたりのドル）と、決めておいた為替の目安で計算したものです。正確な請求額は Anthropic Console で確かめてください。</p>
+    <div id="ai-usage"></div>
 
     <h2>運営者への知らせ（Discord）</h2>
     <p id="discord-state" class="hint">読み込むと表示します。</p>
@@ -97,6 +114,8 @@
         renderReports(data.reports, data.reasonNames);
         renderUserReports(data.userReports || [], data.userReasonNames || {});
         renderContacts(data.contacts);
+        renderSpecs(data);
+        renderAiUsage(data.usage || [], data.usdJpy || 157);
       } catch (error) {
         statusText.textContent = `読み込めませんでした：${error.message}`;
       }
@@ -303,6 +322,94 @@
         statusText.textContent = `消せませんでした：${error.message}`;
       }
     });
+
+    // ----- 共有の図鑑ページ -----
+    function renderSpecs(data) {
+      const stats = data.specStats || { pages: 0, hits: 0, seeds: 0 };
+      document.getElementById('spec-count').textContent = `${stats.pages}車種`;
+      document.getElementById('spec-stats').textContent =
+        `共有の図鑑ページ：${stats.pages}車種（うち運営が取り込んだもの ${stats.seeds}車種）／使い回した回数：合計${stats.hits}回`;
+      const box = document.getElementById('spec-reports');
+      box.innerHTML = '';
+      const list = data.specReports || [];
+      if (list.length === 0) box.appendChild(el('p', 'hint', 'まちがいの報告はありません。'));
+      list.forEach((r) => {
+        const card = el('div', 'admin-card');
+        card.appendChild(el('p', '', `${r.maker} ${r.name}（${r.modelCode}）`));
+        card.appendChild(el('p', 'hint small',
+          `${r.source === 'seed' ? '運営が取り込んだページ' : 'AIが作ったページ'} ／ 報告${r.reports}件 ／ 使い回し${r.hits}回 ／ 更新：${new Date(r.updatedAt).toLocaleString('ja-JP')}`));
+        if (r.summary) card.appendChild(el('p', 'hint small', `説明：${r.summary}`));
+        r.comments.forEach((c) => card.appendChild(el('p', '', `・${c.comment}（${new Date(c.at).toLocaleString('ja-JP')}）`)));
+        const row = el('div', 'button-row');
+        const add = (label, action, confirmText) => {
+          const b = el('button', 'small-button', label);
+          b.addEventListener('click', async () => {
+            if (!window.confirm(confirmText)) return;
+            try {
+              await callAdmin('admin/action', { action, specId: r.id });
+              statusText.textContent = `${label}：済みました。`;
+              load();
+            } catch (error) {
+              statusText.textContent = `できませんでした：${error.message}`;
+            }
+          });
+          row.appendChild(b);
+        };
+        add('問題なし（報告を消す）', 'spec-ok', 'このページは問題なしとして、まちがいの報告を消します。よろしいですか？');
+        add('このページを消す', 'spec-delete', 'この共有の図鑑ページを消します。次にこの車種を開いた人のときに、AIが作り直します（運営が直したページを取り込み直すこともできます）。よろしいですか？');
+        card.appendChild(row);
+        box.appendChild(card);
+      });
+    }
+    document.getElementById('spec-file').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (file) document.getElementById('spec-json').value = await file.text();
+    });
+    document.getElementById('spec-import').addEventListener('click', async () => {
+      const status = document.getElementById('spec-import-status');
+      let items;
+      try {
+        const parsed = JSON.parse(document.getElementById('spec-json').value);
+        items = Array.isArray(parsed) ? parsed : parsed.items;
+        if (!Array.isArray(items)) throw new Error('配列ではありません');
+      } catch (error) {
+        status.textContent = `ファイルの中身が読めません（JSON の形を確かめてください）：${error.message}`;
+        return;
+      }
+      status.textContent = '取り込み中…';
+      try {
+        const data = await callAdmin('admin/spec-import', { items });
+        status.textContent = `${data.imported}台を取り込みました。${data.skipped.length ? `取り込めなかったもの：${data.skipped.join(' ／ ')}` : ''}`;
+        load();
+      } catch (error) {
+        status.textContent = `取り込めませんでした：${error.message}`;
+      }
+    });
+
+    // ----- AIの使用量 -----
+    const KIND_NAMES = { identify: '車の判定', spec: '図鑑ページ（AIが作った）', 'spec-shared': '図鑑ページ（共有を使い回し・0円）' };
+    function renderAiUsage(rows, usdJpy) {
+      const box = document.getElementById('ai-usage');
+      box.innerHTML = '';
+      if (rows.length === 0) { box.appendChild(el('p', 'hint', 'まだ記録がありません（v0.34 にしてから AI を使った分から記録します）。')); return; }
+      const table = el('table', 'usage-table');
+      const head = el('tr');
+      ['日付', '種類', '回数', '入力', '出力', '1回あたり', '合計'].forEach((t) => head.appendChild(el('th', '', t)));
+      table.appendChild(head);
+      let total = 0;
+      rows.forEach((u) => {
+        const tr = el('tr');
+        const yen = u.usd === null ? null : u.usd * usdJpy;
+        if (yen !== null) total += yen;
+        [u.day, KIND_NAMES[u.kind] || u.kind, `${u.calls}回`, u.input_tokens.toLocaleString(), u.output_tokens.toLocaleString(),
+          yen === null || u.calls === 0 ? '−' : `約${(yen / u.calls).toFixed(2)}円`,
+          yen === null ? (u.kind === 'spec-shared' ? '0円' : '料金表にないモデル') : `約${yen.toFixed(1)}円`,
+        ].forEach((t) => tr.appendChild(el('td', '', t)));
+        table.appendChild(tr);
+      });
+      box.appendChild(table);
+      box.appendChild(el('p', '', `この14日の合計：約${Math.round(total).toLocaleString()}円（1ドル＝${usdJpy}円で計算）`));
+    }
 
     // Discord の知らせ
     function renderDiscord(on) {
