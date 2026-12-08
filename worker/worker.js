@@ -222,28 +222,71 @@ async function handleSpec(input, env, cors) {
 // 同じ車種の図鑑ページは、1回だけAIに作ってもらい、みんなで使い回す（2人目からは0円）。
 // 「同じ車種」は、メーカーと型式が完全に一致し、車名の片方がもう片方を含むとき（例：「スカイラインGT-R」と「GT-R」）。
 // 型式がない車は使い回さない（世代のちがう車をまちがえて同じにしないため）。
-// 型式の前の排ガス規制の記号（GF-、E-、CBA-、3BA- など）は外して比べる。「GF-BNR34」と「BNR34」は同じ
+// 型式のそろえ方と愛称は、下の specCodeOf と NAME_ALIASES を見る（v0.35〜）
+// 型式をそろえる（v0.35 で強化）。そろえられない書き方なら '' を返す（＝共有ページにしない）
+//  ・「型式：」「R35型」の「型式」「型」を外す
+//  ・かな・漢字などが入った型式（「あーる35」など）は書きまちがいの可能性が高いので、共有ページにしない
+//  ・前の排ガス規制の記号（E-、GF-、CBA-、3BA- など）を外す。「GF-BNR34」と「BNR34」は同じ
+//  ・後ろのグレードの記号（「JZA80-AAMQF」の「-AAMQF」など、英字だけ3〜6文字）を外す
+const EMISSION_PREFIX = /^([a-z]{1,3}|\d[a-z]{2})$/;
 function specCodeOf(code) {
-  const raw = String(code || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
-  const stripped = raw.replace(/^[0-9a-z]{1,3}[-‐－](?=[0-9a-z]{3,})/, '');
-  const c = normalizeText(stripped);
-  if (c.length < 2 || c.length > 40 || /不明|unknown|なし/.test(c)) return '';
+  let raw = String(code || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  raw = raw.replace(/^型式[:：]?/, '').replace(/型$/, '');
+  if (!raw || /不明|unknown|なし/.test(raw)) return '';
+  if (!/^[0-9a-z\-‐－]+$/.test(raw)) return '';
+  let parts = raw.split(/[-‐－]+/).filter(Boolean);
+  if (parts.length >= 2 && EMISSION_PREFIX.test(parts[0]) && parts.slice(1).join('').length >= 3) parts = parts.slice(1);
+  if (parts.length >= 2 && /^[a-z]{3,6}$/.test(parts[parts.length - 1]) && /\d/.test(parts[parts.length - 2])) parts = parts.slice(0, -1);
+  const c = parts.join('');
+  if (c.length < 2 || c.length > 40) return '';
   return c;
 }
-const specNameOf = (maker, name) => normalizeText(stripMaker(maker, name));
+
+// 有名な愛称・読み方（v0.35〜）。[メーカー, 愛称, [正式な車名…]]
+// 愛称だけでは車が決まらないので、型式とあわせて探す（例：「ハチロク」＋ZN6 → 86、＋ZN8 → GR86）。
+// 型式で決めきれないとき（「ハチロク」＋AE86 はレビンとトレノの両方がある）は、共有ページを使わない。
+const NAME_ALIASES = [
+  ['トヨタ', 'ハチロク', ['スプリンタートレノ', 'カローラレビン', '86', 'GR86']],
+  ['トヨタ', 'ハチマル', ['スープラ']],
+  ['日産', 'ジーティーアール', ['GT-R', 'スカイラインGT-R']],
+  ['日産', 'ゼット', ['フェアレディZ']],
+  ['日産', 'ワンエイティ', ['180SX']],
+  ['日産', 'ワンエイティエスエックス', ['180SX']],
+  ['日産', 'ハコスカ', ['スカイライン', 'スカイラインGT-R']],
+  ['日産', 'ケンメリ', ['スカイライン', 'スカイラインGT-R']],
+  ['マツダ', 'セブン', ['RX-7', 'サバンナRX-7']],
+  ['マツダ', 'エイト', ['RX-8']],
+  ['ホンダ', 'エヌエスエックス', ['NSX']],
+  ['三菱', 'ランエボ', ['ランサーエボリューション']],
+  ['スバル', 'インプ', ['インプレッサ']],
+];
+// 車名を、探すときの名前（候補）にする。愛称なら正式な車名の候補に置きかえる
+function specNamesOf(maker, name) {
+  const nameKey = normalizeText(stripMaker(maker, name));
+  const makerKey = normalizeMaker(maker);
+  for (const [m, alias, names] of NAME_ALIASES) {
+    if (normalizeMaker(m) === makerKey && normalizeText(alias) === nameKey) {
+      return { nameKey, keys: names.map(normalizeText), alias: true };
+    }
+  }
+  return { nameKey, keys: [nameKey], alias: false };
+}
 const specIdOf = (makerKey, code, nameKey) => `${makerKey}|${code}|${nameKey}`;
+const nameMatches = (rowKey, key) => rowKey === key || rowKey.includes(key) || key.includes(rowKey);
 
 async function findSharedSpec(env, input) {
   if (!env.DB) return null;
   const makerKey = normalizeMaker(input.maker);
   const code = specCodeOf(input.model_code);
-  const nameKey = specNameOf(input.maker, input.name);
+  const { nameKey, keys, alias } = specNamesOf(input.maker, input.name);
   if (!makerKey || !code || nameKey.length < 2) return null;
   const { results } = await env.DB.prepare('SELECT * FROM specs WHERE maker_key = ? AND code = ?').bind(makerKey, code).all();
-  const matches = results.filter((r) => r.name_key && (r.name_key === nameKey || r.name_key.includes(nameKey) || nameKey.includes(r.name_key)));
+  const matches = results.filter((r) => r.name_key && keys.some((k) => nameMatches(r.name_key, k)));
   if (matches.length === 0) return null;
+  // 愛称で探して、型式でも車が1つに決まらないときは使わない（例：「ハチロク」＋AE86）
+  if (alias && new Set(matches.map((r) => r.name_key)).size > 1) return null;
   // 車名がぴったり同じものを先に。なければ、車名の長い（くわしい）ものを使う
-  matches.sort((a, b) => Number(b.name_key === nameKey) - Number(a.name_key === nameKey) || b.name_key.length - a.name_key.length);
+  matches.sort((a, b) => Number(keys.includes(b.name_key)) - Number(keys.includes(a.name_key)) || b.name_key.length - a.name_key.length);
   return matches[0];
 }
 
@@ -251,7 +294,10 @@ async function storeSharedSpec(env, input, result, model, { overwrite, source = 
   if (!env.DB) return null;
   const makerKey = normalizeMaker(input.maker);
   const code = specCodeOf(input.model_code);
-  const nameKey = specNameOf(input.maker, input.name);
+  const names = specNamesOf(input.maker, input.name);
+  // 愛称で書かれた車は、正式な車名が1つに決まるときだけ、その名前で保存する（「ハチロク」のように決まらないときは保存しない）
+  if (names.alias && names.keys.length !== 1) return null;
+  const nameKey = names.keys[0];
   if (!makerKey || !code || nameKey.length < 2) return null;
   const id = specIdOf(makerKey, code, nameKey);
   // 上書きしないとき（AIが作ったとき）に、同じ車種のページがもうあれば、共有ページは今のまま。
@@ -334,7 +380,7 @@ async function handleAdminSpecImport(request, env, cors) {
   for (const [index, item] of items.entries()) {
     const label = `${index + 1}台目（${clip(item?.maker, 30)} ${clip(item?.name, 60)} ${clip(item?.model_code, 40)}）`;
     if (!item || typeof item.maker !== 'string' || typeof item.name !== 'string') { skipped.push(`${label}：メーカーと車名が必要です`); continue; }
-    if (!specCodeOf(item.model_code)) { skipped.push(`${label}：型式がありません（型式がない車は共有できません）`); continue; }
+    if (!specCodeOf(item.model_code)) { skipped.push(`${label}：型式がないか、そろえられない書き方です（英数字と「-」だけで書いてください）`); continue; }
     const problem = specResultProblem(item.result);
     if (problem) { skipped.push(`${label}：${problem}`); continue; }
     const shared = await storeSharedSpec(env, item, item.result, 'seed', { overwrite: true, source: 'seed', sources: cleanSources(item.sources) });
