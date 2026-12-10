@@ -368,13 +368,29 @@ function cleanSources(list) {
     .filter((s) => /^https?:\/\//.test(s.url)).slice(0, 10);
 }
 
-// POST /admin/spec-import { adminToken, items: [{ maker, name, model_code, result, sources }] }
+// POST /admin/spec-import { adminToken, items: [{ maker, name, model_code, result, sources }], deleteIds?: [共有ページのid] }
 // 運営が調べて作った図鑑ページを、まとめて共有ページに入れる（同じ車種があれば上書き）。1回に50台まで
+// deleteIds（v0.36〜）：車名を変えたとき（例：「スカイラインGT-R」→「スカイラインGT-R（R32）」）は id も変わるので、
+//   古いページを先に消してから取り込む。id は「メーカー|型式|車名」をそろえた形（管理ページの表示と同じ）。50件まで
 async function handleAdminSpecImport(request, env, cors) {
   const body = await request.json().catch(() => null);
   if (!(await isAdmin(env, body))) return json({ error: '管理者の合言葉が違います' }, 403, cors);
   const items = Array.isArray(body.items) ? body.items : [];
-  if (items.length === 0 || items.length > 50) return json({ error: '1回に取り込めるのは1〜50台です' }, 400, cors);
+  const deleteIds = (Array.isArray(body.deleteIds) ? body.deleteIds : [])
+    .map((id) => String(id || '').slice(0, 200)).filter(Boolean);
+  if (items.length > 50 || deleteIds.length > 50) return json({ error: '1回に取り込める・消せるのは50台までです' }, 400, cors);
+  if (items.length === 0 && deleteIds.length === 0) return json({ error: '1回に取り込めるのは1〜50台です' }, 400, cors);
+  // 先に古いページを消す（同じ id を取り込むときは、消したあとで作り直される）
+  const deleted = [];
+  for (const id of deleteIds) {
+    const row = await env.DB.prepare('SELECT id FROM specs WHERE id = ?').bind(id).first();
+    if (!row) continue;
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM spec_reports WHERE spec_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM specs WHERE id = ?').bind(id),
+    ]);
+    deleted.push(id);
+  }
   const done = [];
   const skipped = [];
   for (const [index, item] of items.entries()) {
@@ -386,7 +402,7 @@ async function handleAdminSpecImport(request, env, cors) {
     const shared = await storeSharedSpec(env, item, item.result, 'seed', { overwrite: true, source: 'seed', sources: cleanSources(item.sources) });
     if (shared) done.push(shared.id); else skipped.push(`${label}：保存できませんでした`);
   }
-  return json({ ok: true, imported: done.length, skipped }, 200, cors);
+  return json({ ok: true, imported: done.length, skipped, deleted: deleted.length }, 200, cors);
 }
 
 

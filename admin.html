@@ -368,9 +368,12 @@
     document.getElementById('spec-import').addEventListener('click', async () => {
       const status = document.getElementById('spec-import-status');
       let items;
+      let deleteIds = [];
       try {
         const parsed = JSON.parse(document.getElementById('spec-json').value);
         items = Array.isArray(parsed) ? parsed : parsed.items;
+        // 車名を変えたときの古いページの id（v0.36〜。{ "items": [...], "deleteIds": [...] } の形のときだけ）
+        if (!Array.isArray(parsed) && Array.isArray(parsed.deleteIds)) deleteIds = parsed.deleteIds;
         if (!Array.isArray(items)) throw new Error('配列ではありません');
       } catch (error) {
         status.textContent = `ファイルの中身が読めません（JSON の形を確かめてください）：${error.message}`;
@@ -378,8 +381,9 @@
       }
       status.textContent = '取り込み中…';
       try {
-        const data = await callAdmin('admin/spec-import', { items });
-        status.textContent = `${data.imported}台を取り込みました。${data.skipped.length ? `取り込めなかったもの：${data.skipped.join(' ／ ')}` : ''}`;
+        const data = await callAdmin('admin/spec-import', deleteIds.length ? { items, deleteIds } : { items });
+        const deletedText = data.deleted ? `古いページを${data.deleted}件消しました。` : '';
+        status.textContent = `${deletedText}${data.imported}台を取り込みました。${data.skipped.length ? `取り込めなかったもの：${data.skipped.join(' ／ ')}` : ''}`;
         load();
       } catch (error) {
         status.textContent = `取り込めませんでした：${error.message}`;

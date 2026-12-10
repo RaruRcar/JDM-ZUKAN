@@ -1,0 +1,1266 @@
+[
+  {
+    "maker": "日産",
+    "name": "スカイラインGT-R",
+    "model_code": "BNR32",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ BNR32 GT-R（1989年8月〜）",
+        "url": "https://221616.com/catalog/nissan/skyline/198905_199308/1501472/"
+      },
+      {
+        "title": "日産ヘリテージコレクション Skyline GT-R（1990：BNR32）全日本選手権29戦全勝",
+        "url": "https://www.nissan-global.com/EN/HERITAGE_COLLECTION/249_skyline_gt-r.html"
+      },
+      {
+        "title": "ベストカーWeb R35生産終了で再注目 R32GT-R（販売台数）",
+        "url": "https://bestcarweb.jp/?p=1325609"
+      }
+    ],
+    "result": {
+      "summary": "16年ぶりに「GT-R」の名前を復活させた、4人乗りのスポーツカー。レースで勝つために作られ、4輪駆動と2.6Lターボで当時の国産車トップの速さを持っていました。",
+      "highlights": [
+        "16年ぶりに復活した2代目以降で最初のGT-R",
+        "直6ツインターボRB26DETTと4WDアテーサE-TS",
+        "全日本ツーリングカー選手権で負けなしの29連勝"
+      ],
+      "specs": {
+        "grade": "GT-R（標準車・5MT、1989年8月）",
+        "sales_period": "1989年8月〜1995年1月",
+        "engine": "RB26DETT 直列6気筒DOHC ツインターボ",
+        "displacement": "2,568cc",
+        "power": "280馬力（6,800rpm）",
+        "torque": "36.0kgf·m（4,400rpm）",
+        "drive": "4WD（アテーサE-TS）",
+        "transmission": "5MT",
+        "weight": "1,430kg",
+        "size": "全長4,545×全幅1,755×全高1,340mm",
+        "seats": "4人",
+        "price_new": "445万円（1989年8月・標準車）",
+        "production": "約4万4,000台（1989〜1994年の販売台数、ベストカーWeb）",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10モード 7.0km/L（カタログサイトでは10・15モードの欄に記載）"
+      },
+      "ratings": {
+        "speed": 58,
+        "economy": 20,
+        "ease": 40,
+        "practicality": 30,
+        "rarity": 45
+      },
+      "rating_reasons": {
+        "speed": "1,430kg÷280馬力＝約5.11kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）のすぐ外なので58点。",
+        "economy": "燃費は7.0km/L（10モード系）。大排気量スポーツカーの目安（10点）に近く、ハイオク指定なので20点。",
+        "ease": "全幅1,755mmで今の車と比べると小さめ。ただ5MTのみでクラッチも重く、ふつうの乗用車（50点）より下の40点。",
+        "practicality": "4人乗りの2ドアクーペで、後ろの席は狭い。後席の狭いクーペの目安どおり30点。",
+        "rarity": "販売は約4万4,000台（1989〜1994年）。数万台作られたが、無改造の車は少なくなっているので45点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約500万〜1,500万円（NISMOなど限定車はさらに高い）",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "新車価格の消費税の扱い（税込か税抜か）は資料によって書き方が違う。燃費の測り方は、1989年の車なので10モードと考えたが、カタログサイトは10・15モードの欄に載せている。生産台数はメーカー発表の数字を確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "スカイラインGT-R",
+    "model_code": "BCNR33",
+    "sources": [
+      {
+        "title": "carview! スカイラインGT-R GT-R（MT_2.6）1995年1月",
+        "url": "https://carview.yahoo.co.jp/ncar/catalog/nissan/skyline_gt-r/gradeid/17138/"
+      },
+      {
+        "title": "GAZOO 自動車カタログ（トヨタ） スカイライン E-BCNR33",
+        "url": "https://gazoo.com/catalog/maker/NISSAN/SKYLINE/199308/1501468/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ BCNR33 GT-R Vスペック N1",
+        "url": "https://221616.com/catalog/nissan/skyline/199308_199901/10047102/"
+      },
+      {
+        "title": "ピクシブ百科事典 BCNR33（マイナス21秒ロマン）",
+        "url": "https://dic.pixiv.net/a/BCNR33"
+      }
+    ],
+    "result": {
+      "summary": "R32の次のGT-Rで、車体を大きくして高速での安定感を高めたモデル。開発中にドイツのニュルブルクリンクでR32より21秒速く走ったことが話題になりました。",
+      "highlights": [
+        "ニュルでR32より21秒速い「マイナス21秒ロマン」",
+        "Vスペックは電子制御LSDのアテーサE-TSプロ",
+        "ル・マン24時間レースにも挑戦したGT-R"
+      ],
+      "specs": {
+        "grade": "GT-R（標準車・5MT、1995年1月）",
+        "sales_period": "1995年1月〜1999年1月",
+        "engine": "RB26DETT 直列6気筒DOHC ツインターボ",
+        "displacement": "2,568cc",
+        "power": "280馬力（6,800rpm）",
+        "torque": "37.5kgf·m（4,400rpm）",
+        "drive": "4WD（アテーサE-TS）",
+        "transmission": "5MT",
+        "weight": "1,530kg",
+        "size": "全長4,675×全幅1,780×全高1,360mm",
+        "seats": "4人",
+        "price_new": "478.5万円（1995年1月・標準車、carview!の表記）",
+        "production": "約1万6,000台（資料によって16,422台など。メーカー発表の数字は確かめられなかった）",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10・15モード 8.1km/L"
+      },
+      "ratings": {
+        "speed": 55,
+        "economy": 22,
+        "ease": 35,
+        "practicality": 32,
+        "rarity": 52
+      },
+      "rating_reasons": {
+        "speed": "1,530kg÷280馬力＝約5.46kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より少し重いので55点。",
+        "economy": "10・15モード8.1km/L。大排気量スポーツカーの目安（10点）より少し良いので22点。",
+        "ease": "全長4,675mmとR32より大きく、5MTのみ。最小回転半径5.7mと小回りも苦手なので35点。",
+        "practicality": "4人乗りの2ドアクーペ。R32より室内が広がったが、後席の狭いクーペの目安に近い32点。",
+        "rarity": "生産は約1万6,000台とされ、R32の半分以下。街で見かけることは少ないので52点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約500万〜1,500万円（Vスペックや限定車はさらに高い）",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "新車価格は資料によって違う（標準車で478.5万円・499.8万円などの表記がある）。生産台数は海外の資料や愛好家の集計で、メーカー発表の数字は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "スカイラインGT-R",
+    "model_code": "BNR34",
+    "sources": [
+      {
+        "title": "GAZOO 自動車カタログ（トヨタ） スカイライン GF-BNR34（標準車）",
+        "url": "https://gazoo.com/catalog/maker/NISSAN/SKYLINE/199805/1501420/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ BNR34 GT-R Vスペック",
+        "url": "https://221616.com/catalog/nissan/skyline/199805_200208/1501419/"
+      },
+      {
+        "title": "ベストカーWeb R34 GT-R 20年で約6倍に",
+        "url": "https://bestcarweb.jp/usedcar/296061"
+      },
+      {
+        "title": "ベストカーWeb R34が第二世代GT-Rで最も売れなかった",
+        "url": "https://bestcarweb.jp/feature/column/782297?prd=2"
+      },
+      {
+        "title": "ピクシブ百科事典 R34（ゲトラグ製6速MT）",
+        "url": "https://dic.pixiv.net/a/R34"
+      }
+    ],
+    "result": {
+      "summary": "「スカイライン」の名前が付いた最後のGT-R。R33より短く引きしまった車体に、GT-Rで初めて6速MTを積み、今では世界中で人気の高い1台です。",
+      "highlights": [
+        "スカイラインの名を持つ最後のGT-R",
+        "GT-R初のゲトラグ製6速MTを採用",
+        "最終限定車「ニュル」は1,000台で即完売"
+      ],
+      "specs": {
+        "grade": "GT-R（標準車・6MT、1999年1月）",
+        "sales_period": "1999年1月〜2002年8月",
+        "engine": "RB26DETT 直列6気筒DOHC ツインターボ",
+        "displacement": "2,568cc",
+        "power": "280馬力（6,800rpm）",
+        "torque": "40.0kgf·m（4,400rpm）",
+        "drive": "4WD（アテーサE-TS）",
+        "transmission": "6MT",
+        "weight": "1,540kg",
+        "size": "全長4,600×全幅1,785×全高1,360mm",
+        "seats": "4人",
+        "price_new": "499.8万円（1999年1月・標準車）",
+        "production": "約1万1,500台前後（資料によって11,578台・12,345台など。メーカー発表の数字は確かめられなかった）",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10・15モード 約8.1km/L（Vスペック。カタログサイトの100km当たり12.35Lから計算）"
+      },
+      "ratings": {
+        "speed": 55,
+        "economy": 22,
+        "ease": 38,
+        "practicality": 30,
+        "rarity": 58
+      },
+      "rating_reasons": {
+        "speed": "1,540kg÷280馬力＝約5.5kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より少し重いので55点。",
+        "economy": "10・15モード約8.1km/L（100÷12.35≒8.1）。大排気量スポーツカーに近いので22点。",
+        "ease": "R33より全長が75mm短く扱いやすくなったが、6MTのみで重いクラッチ。38点。",
+        "practicality": "4人乗りの2ドアクーペで、後ろの席は狭い。後席の狭いクーペの目安どおり30点。",
+        "rarity": "生産は約1万1,500台前後とされ、第二世代GT-Rでいちばん少ない。中古車も数十台しか出ないので58点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約1,500万〜5,000万円以上（Vスペック II ニュルなどはさらに高い）",
+      "price_used_note": "Claudeの知識（2025年ごろ）による目安。ベストカーWebでは中古車の平均が約1,725万〜1,784万円という時期があった。状態と仕様で大きく変わり、無改造の限定車ほど高い。",
+      "uncertain": "標準車の新車価格は資料によって499.8万円・504.8万円の2通りがある。生産台数はメーカー発表の数字を確かめられなかった。燃費はVスペックの値から計算した。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "GT-R",
+    "model_code": "R35",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ R35 GT-R ピュアエディション（2024年6月〜）",
+        "url": "https://221616.com/catalog/nissan/gtr/200712_202509/10152617/"
+      },
+      {
+        "title": "くるまのニュース R35 GT-R 生産終了（2025年8月26日）",
+        "url": "https://kuruma-news.jp/post/940584/2"
+      },
+      {
+        "title": "ベストカーWeb R35の販売台数とR32",
+        "url": "https://bestcarweb.jp/?p=1325609"
+      },
+      {
+        "title": "motor-fan.jp GT-Rの歩み（2007年の諸元と価格）",
+        "url": "https://motor-fan.jp/article/1530679/"
+      }
+    ],
+    "result": {
+      "summary": "スカイラインから独立した日産のスーパーカー。2007年から2025年まで18年間、毎年のように改良を続け、最後は570馬力まで力を高めました。",
+      "highlights": [
+        "スカイラインから独立した初めてのGT-R",
+        "登場時480馬力から最後は570馬力に",
+        "2025年8月に18年の生産を終えた"
+      ],
+      "specs": {
+        "grade": "GT-R ピュアエディション（2024年6月〜）",
+        "sales_period": "2007年12月〜2025年8月（生産終了）",
+        "engine": "VR38DETT V型6気筒DOHC ツインターボ",
+        "displacement": "3,799cc",
+        "power": "570馬力（6,800rpm）",
+        "torque": "65.0kgf·m（3,300〜5,800rpm）",
+        "drive": "4WD",
+        "transmission": "6速デュアルクラッチ（GR6型）",
+        "weight": "1,760kg",
+        "size": "全長4,710×全幅1,895×全高1,370mm",
+        "seats": "4人（2+2）",
+        "price_new": "1,444.3万円（2024年6月・ピュアエディション・税込）／登場時は777万円（2007年12月・標準車）",
+        "production": "約4万8,000台（販売台数、ベストカーWeb）",
+        "top_speed": "不明（日本仕様は公道で180km/hに制限され、登録したサーキットで解除される仕組みと言われる）",
+        "zero_to_100": "不明",
+        "fuel_economy": "WLTCモード 7.8km/L"
+      },
+      "ratings": {
+        "speed": 76,
+        "economy": 18,
+        "ease": 45,
+        "practicality": 30,
+        "rarity": 40
+      },
+      "rating_reasons": {
+        "speed": "1,760kg÷570馬力＝約3.09kg/馬力。スーパーカーの目安（2〜3kg/馬力）のすぐ外なので76点。",
+        "economy": "WLTCモード7.8km/L。大排気量のスポーツカーの目安（10点）に近いので18点。",
+        "ease": "2ペダルで渋滞でも楽だが、全幅1,895mmと大きく視界も広くない。ふつうの乗用車（50点）より少し下の45点。",
+        "practicality": "2+2の4人乗りで後ろの席は狭いが、荷室はそれなりにある。後席の狭いクーペの目安どおり30点。",
+        "rarity": "販売は約4万8,000台。今も高級車の多い街ではときどき見かけるので40点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約500万〜3,000万円（NISMOや限定車はさらに高い）",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "年式とグレードで馬力・重さ・価格が大きく違う（登場時480馬力・1,740kg・777万円）。ここでは最終型のピュアエディションの値を書いた。最高速度のリミッターの仕組みは確かな資料で確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "スカイライン",
+    "model_code": "ER34",
+    "sources": [
+      {
+        "title": "carview! スカイライン 25GT-X TURBO（4ドア_MT_2.5）",
+        "url": "https://carview.yahoo.co.jp/ncar/catalog/nissan/skyline/gradeid/17119/"
+      },
+      {
+        "title": "GAZOO 自動車カタログ（トヨタ） スカイライン GF-ER34 クーペ",
+        "url": "https://gazoo.com/catalog/maker/NISSAN/SKYLINE/199805/1505767/"
+      },
+      {
+        "title": "三樹書房 スカイライン本の目次（R34型の販売期間）",
+        "url": "https://www.mikipress.com/wp/wp-content/uploads/2023/10/803s.pdf"
+      }
+    ],
+    "result": {
+      "summary": "R34型スカイラインのターボ車で、GT-Rではないふつうのスカイライン。セダンとクーペがあり、2.5Lターボで280馬力を出す後輪駆動の車です。",
+      "highlights": [
+        "直6ターボRB25DETで280馬力",
+        "4ドアセダンと2ドアクーペがある",
+        "GT-Rと同じR34の顔で今も人気"
+      ],
+      "specs": {
+        "grade": "25GT-X ターボ（4ドア・5MT、1998年5月）",
+        "sales_period": "1998年5月〜2001年6月",
+        "engine": "RB25DET 直列6気筒DOHC ターボ",
+        "displacement": "2,498cc",
+        "power": "280馬力（6,400rpm）",
+        "torque": "35.0kgf·m（3,200rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "1,430kg",
+        "size": "全長4,705×全幅1,720×全高1,375mm",
+        "seats": "5人",
+        "price_new": "306.8万円（1998年5月・25GT-X ターボ 4ドア5MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10・15モード 10.6km/L"
+      },
+      "ratings": {
+        "speed": 57,
+        "economy": 32,
+        "ease": 45,
+        "practicality": 60,
+        "rarity": 40
+      },
+      "rating_reasons": {
+        "speed": "1,430kg÷280馬力＝約5.11kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）のすぐ外なので57点。",
+        "economy": "10・15モード10.6km/L。平均的な乗用車（50点）よりかなり悪く、ハイオク指定なので32点。",
+        "ease": "5ナンバー幅に近い全幅1,720mmで見晴らしも素直。ただ5MTでパワーが大きいので45点。",
+        "practicality": "5人乗りの4ドアセダンで、トランクもある。4ドアセダンの目安どおり60点。",
+        "rarity": "生産台数は分からない。当時はよく売れたが、ターボのMT車は少なくなっているので40点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約100万〜400万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "クーペとセダン、MTとATでトルク（34.0kgf·mと35.0kgf·m）や重さが違う。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "フェアレディZ",
+    "model_code": "Z32",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ CZ32 300ZXツインターボ 2シーター（1989年7月〜）",
+        "url": "https://221616.com/catalog/nissan/fairladyz/198907_200007/1501077/"
+      },
+      {
+        "title": "日産ヘリテージコレクション Fairlady Z Version ST（Z33の説明にZ32の生産終了）",
+        "url": "https://www.nissan-global.com/EN/HERITAGE_COLLECTION/284_fairlady_z_version_st.html"
+      }
+    ],
+    "result": {
+      "summary": "平べったく幅の広い形が特徴の4代目フェアレディZ。ツインターボで日本車で初めて280馬力に達し、これが長く続いた「280馬力の自主規制」の始まりになりました。",
+      "highlights": [
+        "日本車で初めて280馬力に達した車",
+        "低く幅広いデザインは今見ても新しい",
+        "2シーターと4人乗りの2by2がある"
+      ],
+      "specs": {
+        "grade": "300ZX ツインターボ 2シーター（5MT、1989年7月）",
+        "sales_period": "1989年7月〜2000年8月",
+        "engine": "VG30DETT V型6気筒DOHC ツインターボ",
+        "displacement": "2,960cc",
+        "power": "280馬力（6,400rpm）",
+        "torque": "39.6kgf·m（3,600rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "1,510kg",
+        "size": "全長4,310×全幅1,790×全高1,245mm",
+        "seats": "2人",
+        "price_new": "395万円（1989年7月・ツインターボ2シーター5MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10モード 7.0km/L（カタログサイトでは10・15モードの欄に記載）"
+      },
+      "ratings": {
+        "speed": 55,
+        "economy": 20,
+        "ease": 35,
+        "practicality": 10,
+        "rarity": 45
+      },
+      "rating_reasons": {
+        "speed": "1,510kg÷280馬力＝約5.39kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より少し重いので55点。",
+        "economy": "燃費は7.0km/L（10モード系）。大排気量スポーツカーに近いので20点。",
+        "ease": "全幅1,790mm・全高1,245mmと低く幅広く、後ろが見えにくい。5MTなので35点。",
+        "practicality": "このグレードは2人乗り。2人乗りの目安どおり10点（4人乗りの2by2もある）。",
+        "rarity": "生産台数は分からない。11年作られたが、状態の良い車は少なくなっているので45点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約100万〜500万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "ツインターボの2シーターの正しい型式はCZ32（2by2はGCZ32）で、自然吸気の2シーターがZ32。この図鑑では「Z32」でまとめている。排気量は2,960ccとしたが、カタログサイトは3,000ccと丸めて書いている。「日本車で初めて280馬力」はよく知られた話だが、このページの出典では確かめていない。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "フェアレディZ",
+    "model_code": "Z33",
+    "sources": [
+      {
+        "title": "車選びドットコム フェアレディZ 2002年7月 3.5 バージョンS",
+        "url": "https://www.kurumaerabi.com/catalog/nissan/21410/fmc006/4004/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ Z33 ベースグレード（諸元）",
+        "url": "https://221616.com/catalog/nissan/fairladyz/200207_200812/1507186/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ Z33 バージョンS（2003年10月〜）",
+        "url": "https://221616.com/catalog/nissan/fairladyz/200207_200812/10012664/"
+      },
+      {
+        "title": "日産ヘリテージコレクション Fairlady Z Version ST（2002：Z33）",
+        "url": "https://www.nissan-global.com/EN/HERITAGE_COLLECTION/284_fairlady_z_version_st.html"
+      }
+    ],
+    "result": {
+      "summary": "2年間の空白のあとに復活した5代目フェアレディZ。ターボをやめて3.5Lの自然吸気V6を積み、2人乗りに割り切った軽快なスポーツカーです。",
+      "highlights": [
+        "2年の空白を経て2002年に復活したZ",
+        "3.5LのV6自然吸気で280馬力",
+        "2人乗りに割り切った短い車体"
+      ],
+      "specs": {
+        "grade": "バージョンS（6MT、2002年7月）",
+        "sales_period": "2002年7月〜2008年12月",
+        "engine": "VQ35DE V型6気筒DOHC",
+        "displacement": "3,498cc",
+        "power": "280馬力（6,200rpm）",
+        "torque": "37.0kgf·m（4,800rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "6MT",
+        "weight": "1,440kg",
+        "size": "全長4,310×全幅1,815×全高1,315mm",
+        "seats": "2人",
+        "price_new": "330万円（2002年7月・バージョンS 6MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10・15モード 約9.7km/L（6MT。カタログサイトの100km当たり10.31Lから計算）"
+      },
+      "ratings": {
+        "speed": 57,
+        "economy": 28,
+        "ease": 40,
+        "practicality": 10,
+        "rarity": 30
+      },
+      "rating_reasons": {
+        "speed": "1,440kg÷280馬力＝約5.14kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）のすぐ外なので57点。",
+        "economy": "10・15モード約9.7km/L（100÷10.31≒9.7）。平均的な乗用車よりかなり悪いので28点。",
+        "ease": "全長4,310mmと短いが、全幅1,815mmで6MT。後ろの視界も広くないので40点。",
+        "practicality": "2人乗り。2人乗りの目安どおり10点。",
+        "rarity": "生産台数は分からない。6年以上売られ、今も中古車でよく見かけるので30点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約50万〜400万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "2005年にエンジン（294馬力）、2007年にVQ35HR（313馬力）へと変わり、年式で性能が違う。ここでは登場時の値を書いた。カタログサイトによって全幅・全高が1,815/1,820mm、1,315/1,320mmと少し違う。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "フェアレディZ",
+    "model_code": "RZ34",
+    "sources": [
+      {
+        "title": "carview! フェアレディZ バージョンS（MT_3.0）2025年2月",
+        "url": "https://carview.yahoo.co.jp/ncar/catalog/nissan/fairlady_z/gradeid/164574/"
+      },
+      {
+        "title": "Car Watch フェアレディZ マイナーチェンジ（2026年8月27日・価格）",
+        "url": "https://car.watch.impress.co.jp/docs/news/2136017.html"
+      },
+      {
+        "title": "くるまのニュース 新型フェアレディZ 標準モデル（2026年8月）",
+        "url": "https://kuruma-news.jp/post/1118424"
+      }
+    ],
+    "result": {
+      "summary": "今も新車で買える7代目フェアレディZ。歴代のZを思わせる形に、405馬力の3Lツインターボを積み、6速MTも選べる後輪駆動のスポーツカーです。",
+      "highlights": [
+        "405馬力の3L V6ツインターボ",
+        "6速MTも9速ATも選べる",
+        "初代S30などを思わせるデザイン"
+      ],
+      "specs": {
+        "grade": "Version S（6MT）",
+        "sales_period": "2022年8月〜（販売中）",
+        "engine": "VR30DDTT V型6気筒DOHC ツインターボ",
+        "displacement": "2,997cc",
+        "power": "405馬力（6,400rpm）",
+        "torque": "48.4kgf·m（5,600rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "6MT",
+        "weight": "1,580kg（2025年2月モデル）",
+        "size": "全長4,380×全幅1,845×全高1,315mm（2025年2月モデル）",
+        "seats": "2人",
+        "price_new": "658万6,800円（2026年8月・Version S 6MT・税込）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "WLTCモード 9.5km/L（2025年2月モデル）"
+      },
+      "ratings": {
+        "speed": 65,
+        "economy": 28,
+        "ease": 42,
+        "practicality": 10,
+        "rarity": 30
+      },
+      "rating_reasons": {
+        "speed": "1,580kg÷405馬力＝約3.9kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）の中の速い側なので65点。",
+        "economy": "WLTCモード9.5km/L。ハイオク指定の大排気量ターボ車として28点。",
+        "ease": "全幅1,845mmで6MT。最新の運転支援が付き、ATも選べるので旧型より扱いやすく42点。",
+        "practicality": "2人乗り。2人乗りの目安どおり10点。",
+        "rarity": "販売中の車で生産台数は分からない。街で見かけることは多くないので30点。"
+      },
+      "on_sale_new": true,
+      "price_used": "約450万〜800万円（NISMOはさらに高い）",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "2026年8月のマイナーチェンジで形が変わったため、重さ・大きさ・燃費は確かめられた2025年2月モデルの値を書いた。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "シルビア",
+    "model_code": "PS13",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ PS13 K's（1991年1月〜）",
+        "url": "https://221616.com/catalog/nissan/silvia/198805_199310/1502068/"
+      },
+      {
+        "title": "カーセンサー シルビア 2.0 K's ダイヤパッケージ（燃費は10モード）",
+        "url": "https://www.carsensor.net/catalog/nissan/silvia/F001/M002G003/"
+      },
+      {
+        "title": "ピクシブ百科事典 S13（1991年のマイナーチェンジ）",
+        "url": "https://dic.pixiv.net/history/S13/4772462"
+      }
+    ],
+    "result": {
+      "summary": "デートカーとしても走りの車としても大人気だったS13シルビアの後期型。1991年からエンジンが2Lターボに大きくなり、205馬力になりました。",
+      "highlights": [
+        "1991年から2LターボSR20DETで205馬力",
+        "軽い車体と後輪駆動でドリフト入門の定番",
+        "S13は日本カー・オブ・ザ・イヤー受賞"
+      ],
+      "specs": {
+        "grade": "K's（5MT、1991年1月）",
+        "sales_period": "1991年1月〜1993年10月（S13は1988年5月から）",
+        "engine": "SR20DET 直列4気筒DOHC ターボ",
+        "displacement": "1,998cc",
+        "power": "205馬力（6,000rpm）",
+        "torque": "28.0kgf·m（4,000rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "1,150kg",
+        "size": "全長4,470×全幅1,690×全高1,290mm",
+        "seats": "4人",
+        "price_new": "203.9万円（1991年1月・K's 5MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10モード 10.0km/L"
+      },
+      "ratings": {
+        "speed": 53,
+        "economy": 30,
+        "ease": 45,
+        "practicality": 30,
+        "rarity": 45
+      },
+      "rating_reasons": {
+        "speed": "1,150kg÷205馬力＝約5.61kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）と、スポーティな普通車（7〜9kg/馬力）の間なので53点。",
+        "economy": "10モード10.0km/L。平均的な乗用車よりかなり悪く、ハイオク指定なので30点。",
+        "ease": "5ナンバー幅（1,690mm）で小さく見晴らしも良いが、5MTのターボなので45点。",
+        "practicality": "4人乗りの2ドアクーペで後ろの席は狭い。後席の狭いクーペの目安どおり30点。",
+        "rarity": "生産台数は分からない。たくさん売れたが、無改造の車はかなり少ないので45点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約150万〜500万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "生産台数は確かめられなかった。燃費の測り方はカーセンサーの注記にしたがって10モードとした。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "シルビア",
+    "model_code": "S14",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ S14 K's タイプS（1993年10月〜）",
+        "url": "https://221616.com/catalog/nissan/silvia/199310_199901/1502044/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ S14 K's（1996年6月〜・後期）",
+        "url": "https://221616.com/catalog/nissan/silvia/199310_199901/1501982/"
+      }
+    ],
+    "result": {
+      "summary": "S13の次のシルビアで、車体を3ナンバー幅に広げ、ターボを220馬力に強めたモデル。1996年の後期型で目つきの鋭い顔に変わりました。",
+      "highlights": [
+        "3ナンバー幅になった6代目シルビア",
+        "SR20DETターボを220馬力に強化",
+        "後期型は鋭い目つきの顔に変更"
+      ],
+      "specs": {
+        "grade": "K's タイプS（5MT、1993年10月）",
+        "sales_period": "1993年10月〜1999年1月",
+        "engine": "SR20DET 直列4気筒DOHC ターボ",
+        "displacement": "1,998cc",
+        "power": "220馬力（6,000rpm）",
+        "torque": "28.0kgf·m（4,800rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "1,220kg",
+        "size": "全長4,500×全幅1,730×全高1,295mm",
+        "seats": "4人",
+        "price_new": "249.7万円（1993年10月・K's タイプS 5MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10・15モード 約11.4km/L（カタログサイトの100km当たり8.77Lから計算）"
+      },
+      "ratings": {
+        "speed": 54,
+        "economy": 33,
+        "ease": 45,
+        "practicality": 30,
+        "rarity": 45
+      },
+      "rating_reasons": {
+        "speed": "1,220kg÷220馬力＝約5.55kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より少し重いので54点。",
+        "economy": "10・15モード約11.4km/L（100÷8.77≒11.4）。平均的な乗用車より悪く、ハイオク指定なので33点。",
+        "ease": "全幅1,730mmで見晴らしは良いが、5MTのターボなので45点。",
+        "practicality": "4人乗りの2ドアクーペで後ろの席は狭い。後席の狭いクーペの目安どおり30点。",
+        "rarity": "生産台数は分からない。改造された車が多く、無改造の車は少ないので45点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約150万〜450万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "後期型（1996年6月〜）は全長4,520mm・車両重量1,240kgとカタログサイトにある。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "シルビア",
+    "model_code": "S15",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ S15 スペックR（1999年1月〜）",
+        "url": "https://221616.com/catalog/nissan/silvia/199901_200211/1502079/"
+      }
+    ],
+    "result": {
+      "summary": "最後のシルビア。車体を5ナンバー幅に戻し、ターボを250馬力まで強めて6速MTを積んだ、軽くて速い後輪駆動のクーペです。",
+      "highlights": [
+        "シルビア最後のモデル（7代目）",
+        "スペックRは250馬力と6速MT",
+        "5ナンバー幅に戻った引きしまった車体"
+      ],
+      "specs": {
+        "grade": "スペックR（6MT、1999年1月）",
+        "sales_period": "1999年1月〜2002年（カタログサイトでは2002年11月まで）",
+        "engine": "SR20DET 直列4気筒DOHC ターボ",
+        "displacement": "1,998cc",
+        "power": "250馬力（6,400rpm）",
+        "torque": "28.0kgf·m（4,800rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "6MT",
+        "weight": "1,240kg",
+        "size": "全長4,445×全幅1,695×全高1,285mm",
+        "seats": "4人",
+        "price_new": "239万円（1999年1月・スペックR 6MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10・15モード 11.2km/L"
+      },
+      "ratings": {
+        "speed": 60,
+        "economy": 33,
+        "ease": 45,
+        "practicality": 30,
+        "rarity": 45
+      },
+      "rating_reasons": {
+        "speed": "1,240kg÷250馬力＝約4.96kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）に入るので60点。",
+        "economy": "10・15モード11.2km/L。平均的な乗用車より悪く、ハイオク指定なので33点。",
+        "ease": "5ナンバー幅（1,695mm）で扱いやすいが、6MTのターボなので45点。",
+        "practicality": "4人乗りの2ドアクーペで後ろの席は狭い。後席の狭いクーペの目安どおり30点。",
+        "rarity": "生産台数は分からない。人気が高く、無改造のスペックRは少ないので45点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約250万〜700万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "販売終了の月は資料によって2002年8月・11月と違う。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "日産",
+    "name": "180SX",
+    "model_code": "RPS13",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ 180SX RPS13 タイプII（1992年1月〜）",
+        "url": "https://221616.com/catalog/nissan/180sx/198903_199901/1501961/"
+      },
+      {
+        "title": "ベストカーWeb 180SXとシルエイティ（販売期間）",
+        "url": "https://bestcarweb.jp/news/entame/156722"
+      },
+      {
+        "title": "ピクシブ百科事典 180SX",
+        "url": "https://dic.pixiv.net/a/180SX"
+      }
+    ],
+    "result": {
+      "summary": "シルビアの兄弟車で、リトラクタブル（パカッと開く）ライトと後ろが大きく開くハッチバックが特徴。モデルチェンジせずに約10年売られたロングセラーです。",
+      "highlights": [
+        "リトラクタブルライトのハッチバック",
+        "シルビアS13の兄弟で約10年売られた",
+        "前をS13にした「シルエイティ」が流行"
+      ],
+      "specs": {
+        "grade": "タイプII（5MT、1992年1月）",
+        "sales_period": "1991年1月〜1998年12月ごろ（180SX全体は1989年から）",
+        "engine": "SR20DET 直列4気筒DOHC ターボ",
+        "displacement": "1,998cc",
+        "power": "205馬力（6,000rpm）",
+        "torque": "28.0kgf·m（4,000rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "1,190kg",
+        "size": "全長4,540×全幅1,690×全高1,290mm",
+        "seats": "4人",
+        "price_new": "210.6万円（1992年1月・タイプII 5MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10.0km/L（10モードか10・15モードか、資料で区別できなかった）"
+      },
+      "ratings": {
+        "speed": 52,
+        "economy": 30,
+        "ease": 42,
+        "practicality": 33,
+        "rarity": 45
+      },
+      "rating_reasons": {
+        "speed": "1,190kg÷205馬力＝約5.8kg/馬力。高性能スポーツカーとスポーティな普通車の間なので52点。",
+        "economy": "燃費10.0km/L。平均的な乗用車よりかなり悪く、ハイオク指定なので30点。",
+        "ease": "5ナンバー幅で小さいが、ハッチバックで後ろが見えにくく5MT。42点。",
+        "practicality": "4人乗りで後ろの席は狭いが、ハッチバックで荷物は積みやすい。後席の狭いクーペより少し上の33点。",
+        "rarity": "生産台数は分からない。約10年売られたが、無改造の車は少ないので45点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約150万〜500万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "販売終了の時期は資料によって1998年12月・1999年1月と違う。1996年8月の後期型ではヘッドライトまわりなどの形が変わった。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "スープラ",
+    "model_code": "JZA80",
+    "sources": [
+      {
+        "title": "トヨタ 中古車カタログ（toyota.jp） スープラ RZ（1993年5月・6MT）",
+        "url": "https://toyota.jp/ucar/catalog/brand-TOYOTA/car-SUPRA/199305/1000910/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ JZA80 RZ（1997年8月〜・VVT-i）",
+        "url": "https://221616.com/catalog/toyota/supra/199305_200207/1000971/"
+      }
+    ],
+    "result": {
+      "summary": "丸みのある形と大きなリヤウイングが特徴の80スープラ。3Lツインターボの2JZ-GTEは丈夫で、改造して大きな力を出せるエンジンとして世界中で知られています。",
+      "highlights": [
+        "3L直6ツインターボの2JZ-GTE",
+        "丸い形と大きなリヤウイングが目印",
+        "丈夫なエンジンで改造のベースに人気"
+      ],
+      "specs": {
+        "grade": "RZ（6MT、1993年5月）",
+        "sales_period": "1993年5月〜2002年8月",
+        "engine": "2JZ-GTE 直列6気筒DOHC ツインターボ",
+        "displacement": "2,997cc",
+        "power": "280馬力（5,600rpm）",
+        "torque": "44.0kgf·m（3,600rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "6MT",
+        "weight": "1,490kg",
+        "size": "全長4,520×全幅1,810×全高1,275mm",
+        "seats": "4人",
+        "price_new": "423万円（1993年5月・RZ 6MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10・15モード 8.2km/L"
+      },
+      "ratings": {
+        "speed": 56,
+        "economy": 23,
+        "ease": 38,
+        "practicality": 32,
+        "rarity": 50
+      },
+      "rating_reasons": {
+        "speed": "1,490kg÷280馬力＝約5.32kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より少し重いので56点。",
+        "economy": "10・15モード8.2km/L。大排気量スポーツカーに近いので23点。",
+        "ease": "全幅1,810mm・全高1,275mmと低く幅広く、6MTのみ。38点。",
+        "practicality": "4人乗りのハッチバッククーペ。後ろの席は狭いが荷物は積みやすいので32点。",
+        "rarity": "生産台数は分からない。海外への流出が多く、無改造のRZは少ないので50点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約600万〜1,500万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "1997年8月の改良でエンジンにVVT-iが付き、トルクが46.0kgf·mに上がった。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "スープラ",
+    "model_code": "JZA70",
+    "sources": [
+      {
+        "title": "トヨタ 中古車カタログ（toyota.jp） スープラ 2.5GTツインターボ（1990年8月）",
+        "url": "https://toyota.jp/ucar/catalog/brand-TOYOTA/car-SUPRA/199008/1000981/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ JZA70 2.5GTツインターボ（1990年8月〜）",
+        "url": "https://221616.com/catalog/toyota/supra/198602_199305/1000981/"
+      }
+    ],
+    "result": {
+      "summary": "70スープラの後期に加わった2.5Lツインターボ車。のちに多くの車に使われる1JZ-GTEエンジンで280馬力を出す、5人乗りのハッチバッククーペです。",
+      "highlights": [
+        "1JZ-GTEで280馬力のツインターボ",
+        "5人乗りのロングなハッチバッククーペ",
+        "リトラクタブルライトの70スープラ"
+      ],
+      "specs": {
+        "grade": "2.5GTツインターボ（5MT、1990年8月）",
+        "sales_period": "1990年8月〜1993年5月（70スープラは1986年2月から）",
+        "engine": "1JZ-GTE 直列6気筒DOHC ツインターボ",
+        "displacement": "2,491cc",
+        "power": "280馬力（6,200rpm）",
+        "torque": "37.0kgf·m（4,800rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "1,550kg",
+        "size": "全長4,620×全幅1,745×全高1,300mm",
+        "seats": "5人",
+        "price_new": "305.5万円（1990年8月・2.5GTツインターボ 5MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "10モード 約8.3km/L（カタログサイトの100km当たり12.05Lから計算）"
+      },
+      "ratings": {
+        "speed": 54,
+        "economy": 23,
+        "ease": 40,
+        "practicality": 40,
+        "rarity": 50
+      },
+      "rating_reasons": {
+        "speed": "1,550kg÷280馬力＝約5.54kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より重いので54点。",
+        "economy": "10モード約8.3km/L（100÷12.05≒8.3）。大排気量スポーツカーに近いので23点。",
+        "ease": "全長4,620mmと長く、最小回転半径5.7m。5MTなので40点。",
+        "practicality": "5人乗りのハッチバックで荷物も積める。クーペとセダンの間の40点。",
+        "rarity": "生産台数は分からない。30年以上前の車で、状態の良い車は少ないので50点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約200万〜500万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "燃費は1990年の車なので10モードと考えたが、カタログサイトでは測り方の名前がはっきりしない。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "GRスープラ",
+    "model_code": "DB42",
+    "sources": [
+      {
+        "title": "トヨタ スープラ 主要諸元表（2019年5月）",
+        "url": "https://toyota.jp/pages/contents/supra/002_p_001/pdf/spec/supra_spec_201905.pdf"
+      },
+      {
+        "title": "Car Watch 新型スープラ発売（2019年5月17日・価格）",
+        "url": "https://car.watch.impress.co.jp/docs/news/1184734.html"
+      },
+      {
+        "title": "ベストカーWeb GRスープラは2026年3月に生産終了",
+        "url": "https://bestcarweb.jp/?p=1665878"
+      },
+      {
+        "title": "車選びドットコム スープラの歴代モデル（前後重量配分50:50）",
+        "url": "https://www.kurumaerabi.com/catalog/toyota/1-21417"
+      }
+    ],
+    "result": {
+      "summary": "17年ぶりに復活した5代目スープラの3L・6気筒モデル。BMWと共同で開発し、オーストリアの工場で作られた2人乗りのスポーツカーです。",
+      "highlights": [
+        "17年ぶりに復活したスープラ",
+        "BMWと共同開発、伝統の直列6気筒ターボ",
+        "2人乗りで前後の重さはほぼ50:50"
+      ],
+      "specs": {
+        "grade": "RZ（8AT、2019年5月）",
+        "sales_period": "2019年5月〜2020年（型式DB42の期間。スープラ全体は2026年3月に生産終了）",
+        "engine": "B58 直列6気筒ターボ",
+        "displacement": "2,997cc",
+        "power": "340馬力（5,000rpm）",
+        "torque": "51.0kgf·m（1,600〜4,500rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "8AT",
+        "weight": "1,520kg",
+        "size": "全長4,380×全幅1,865×全高1,290mm",
+        "seats": "2人",
+        "price_new": "690万円（2019年5月・RZ）",
+        "production": "不明",
+        "top_speed": "不明",
+        "zero_to_100": "不明",
+        "fuel_economy": "WLTCモード 12.2km/L"
+      },
+      "ratings": {
+        "speed": 62,
+        "economy": 35,
+        "ease": 48,
+        "practicality": 10,
+        "rarity": 40
+      },
+      "rating_reasons": {
+        "speed": "1,520kg÷340馬力＝約4.47kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）の中なので62点。",
+        "economy": "WLTCモード12.2km/L。3Lのスポーツカーとしては良いが、平均的な乗用車より悪いので35点。",
+        "ease": "8ATで運転は楽だが、全幅1,865mmで後ろが見えにくい。48点。",
+        "practicality": "2人乗り。2人乗りの目安どおり10点。",
+        "rarity": "生産台数は分からない。2019年の初期型RZは多くないので40点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約500万〜700万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "2020年の改良で出力が387馬力に上がり、型式もDB02（のちにDB06）に変わったと考えられるが、型式が変わった時期はメーカー資料で確かめていない。日本仕様の最高速度リミッターも確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "スプリンタートレノ",
+    "model_code": "AE86",
+    "sources": [
+      {
+        "title": "車選びドットコム スプリンタートレノ 1983年5月 1.6 GT アペックス",
+        "url": "https://www.kurumaerabi.com/catalog/toyota/4056/fmc004/15278/"
+      },
+      {
+        "title": "トヨタ75年史 カローラレビン（1983年）",
+        "url": "https://www.toyota-global.com/company/history_of_toyota/75years/vehicle_lineage/car/id60003763/"
+      },
+      {
+        "title": "くるまのニュース カローラレビン/スプリンタートレノを振り返る",
+        "url": "https://kuruma-news.jp/post/248367"
+      }
+    ],
+    "result": {
+      "summary": "「ハチロク」の愛称で知られる、リトラクタブルライトのスプリンタートレノ。軽い後輪駆動の車体と高回転エンジンで、今も走り好きに愛されています。",
+      "highlights": [
+        "愛称は型式から取った「ハチロク」",
+        "トレノはリトラクタブルライトが目印",
+        "高回転まで回る1.6L DOHCの4A-GEU"
+      ],
+      "specs": {
+        "grade": "GT APEX（5MT、1983年5月）",
+        "sales_period": "1983年5月〜1987年4月",
+        "engine": "4A-GEU 直列4気筒DOHC",
+        "displacement": "1,587cc",
+        "power": "130馬力（グロス値・6,600rpm）",
+        "torque": "15.2kgf·m（グロス値・5,200rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "925kg",
+        "size": "全長4,205×全幅1,625×全高1,335mm",
+        "seats": "5人",
+        "price_new": "153.8万円（1983年5月・GT APEX 5MT）",
+        "production": "不明",
+        "top_speed": "不明",
+        "zero_to_100": "不明",
+        "fuel_economy": "不明"
+      },
+      "ratings": {
+        "speed": 40,
+        "economy": 35,
+        "ease": 45,
+        "practicality": 33,
+        "rarity": 55
+      },
+      "rating_reasons": {
+        "speed": "925kg÷130馬力＝約7.12kg/馬力（グロス値）。今の測り方（ネット値）ならもう少し重くなるので、スポーティな普通車の目安（7〜9kg/馬力）の40点。",
+        "economy": "公式の燃費は確かめられなかった。1.6Lで車重925kgと軽いので、手がかりは排気量と重さ。35点。",
+        "ease": "全幅1,625mmと小さく見晴らしは良い。ただ5MTで、40年前の車なので45点。",
+        "practicality": "5人乗りだが後ろの席は狭い。後席の狭いクーペより少し上の33点。",
+        "rarity": "生産台数は分からない。40年以上前の車で、状態の良い車はかなり少ないので55点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約190万〜480万円",
+      "price_used_note": "2026年12月に車選びドットコムで見た掲載23台の幅（189万〜479万円）。状態と改造の有無で大きく変わる。",
+      "uncertain": "出力とトルクは当時のグロス値で、今の車のネット値とは比べにくい（ネットはグロスよりおよそ15%低いとされる）。車選びドットコムはこのグレードを2ドアと書いているが、トレノの代表的な3ドアと重さが違う可能性がある（トヨタ75年史ではレビン3ドアGT APEXは960kg）。燃費と生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "カローラレビン",
+    "model_code": "AE86",
+    "sources": [
+      {
+        "title": "車選びドットコム カローラレビン 1983年5月 1.6 GTアペックス",
+        "url": "https://www.kurumaerabi.com/catalog/toyota/2397/fmc004/15265/"
+      },
+      {
+        "title": "トヨタ75年史 カローラレビン（1983年）",
+        "url": "https://www.toyota-global.com/company/history_of_toyota/75years/vehicle_lineage/car/id60003763/"
+      },
+      {
+        "title": "くるまのニュース カローラレビン/スプリンタートレノを振り返る",
+        "url": "https://kuruma-news.jp/post/248367"
+      }
+    ],
+    "result": {
+      "summary": "「ハチロク」のもう一方、固定式ライトのカローラレビン。トレノと中身は同じで、当時は販売店の強さもあってレビンのほうが多く売れたと言われます。",
+      "highlights": [
+        "トレノと中身が同じ「ハチロク」",
+        "レビンは固定式ライトが目印",
+        "軽いFRの車体で今もモータースポーツに人気"
+      ],
+      "specs": {
+        "grade": "GT APEX（2ドア・5MT、1983年5月）",
+        "sales_period": "1983年5月〜1987年4月",
+        "engine": "4A-GEU 直列4気筒DOHC",
+        "displacement": "1,587cc",
+        "power": "130馬力（グロス値・6,600rpm）",
+        "torque": "15.2kgf·m（グロス値・5,200rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "5MT",
+        "weight": "925kg",
+        "size": "全長4,200×全幅1,625×全高1,335mm",
+        "seats": "5人",
+        "price_new": "152.3万円（1983年5月・GT APEX 2ドア5MT）",
+        "production": "不明",
+        "top_speed": "不明",
+        "zero_to_100": "不明",
+        "fuel_economy": "不明"
+      },
+      "ratings": {
+        "speed": 40,
+        "economy": 35,
+        "ease": 45,
+        "practicality": 30,
+        "rarity": 55
+      },
+      "rating_reasons": {
+        "speed": "925kg÷130馬力＝約7.12kg/馬力（グロス値）。ネット値ならもう少し重くなるので、スポーティな普通車の目安（7〜9kg/馬力）の40点。",
+        "economy": "公式の燃費は確かめられなかった。1.6Lで車重925kgと軽いので、手がかりは排気量と重さ。35点。",
+        "ease": "全幅1,625mmと小さく見晴らしは良い。ただ5MTで、40年前の車なので45点。",
+        "practicality": "5人乗りの2ドアクーペで後ろの席は狭い。後席の狭いクーペの目安どおり30点。",
+        "rarity": "生産台数は分からない。40年以上前の車で、状態の良い車はかなり少ないので55点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約150万〜700万円",
+      "price_used_note": "2026年12月に車選びドットコムで見た掲載21台の幅（147万〜695万円）。状態と改造の有無で大きく変わる。",
+      "uncertain": "出力とトルクは当時のグロス値。3ドアのGT APEXは960kg（トヨタ75年史）で、ボディで重さが違う。「レビンのほうが多く売れた」は愛好家の間の話で、販売台数は確かめられなかった。燃費も確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "86",
+    "model_code": "ZN6",
+    "sources": [
+      {
+        "title": "ガリバー 中古車カタログ ZN6 GTリミテッド（2012年4月〜）",
+        "url": "https://221616.com/catalog/toyota/86/201204_202110/10074301/"
+      },
+      {
+        "title": "トヨタ 86 主要諸元表（2017年4月）",
+        "url": "https://toyota.jp/pages/contents/86/001_p_010/pdf/spec/86_spec_201704.pdf"
+      },
+      {
+        "title": "トヨタ 新型GR86を発売（2021年10月28日）",
+        "url": "https://global.toyota/jp/newsroom/toyota/36247773.html"
+      },
+      {
+        "title": "Toyota UK GT86 Has Left the Showroom（名前の由来）",
+        "url": "https://media.toyota.co.uk/gt86-has-left-the-showroom-toyotas-sports-car-king-bids-farewell/"
+      }
+    ],
+    "result": {
+      "summary": "スバルと一緒に作った、手ごろな後輪駆動のスポーツカー。名前は「ハチロク」から取り、ふつうのタイヤでも運転の楽しさを味わえるように作られました。",
+      "highlights": [
+        "スバルと共同開発、エンジンは水平対向",
+        "名前はAE86の「ハチロク」から",
+        "4人乗りの小さなFRスポーツ"
+      ],
+      "specs": {
+        "grade": "GT リミテッド（6MT、2012年4月）",
+        "sales_period": "2012年4月〜2021年",
+        "engine": "FA20 水平対向4気筒DOHC",
+        "displacement": "1,998cc",
+        "power": "200馬力（7,000rpm）",
+        "torque": "20.9kgf·m（6,400〜6,600rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "6MT",
+        "weight": "1,230kg",
+        "size": "全長4,240×全幅1,775×全高1,300mm",
+        "seats": "4人",
+        "price_new": "297万円（2012年4月・GT リミテッド 6MT）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "JC08モード 12.4km/L"
+      },
+      "ratings": {
+        "speed": 48,
+        "economy": 37,
+        "ease": 48,
+        "practicality": 28,
+        "rarity": 22
+      },
+      "rating_reasons": {
+        "speed": "1,230kg÷200馬力＝約6.15kg/馬力。高性能スポーツカー（3.5〜5kg/馬力）とスポーティな普通車（7〜9kg/馬力）の間なので48点。",
+        "economy": "JC08モード12.4km/L。平均的な乗用車より悪く、ハイオク指定なので37点。",
+        "ease": "小さめの車体で見晴らしも良く、ATも選べる。6MTでも扱いやすいので48点。",
+        "practicality": "4人乗りだが後ろの席はかなり狭い。後席の狭いクーペの目安より少し下の28点。",
+        "rarity": "生産台数は分からない。9年ほど売られ、今もよく見かけるので22点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約100万〜350万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "2016年の後期型ではMT車が207馬力・21.6kgf·mに上がった。販売終了の月は確かめられなかった。生産台数も確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "GR86",
+    "model_code": "ZN8",
+    "sources": [
+      {
+        "title": "carview! 改良新型GR86（2026年8月・価格と諸元）",
+        "url": "https://carview.yahoo.co.jp/news/detail/143e2119eb8d9b5471d2b59332f28127e1f60060/"
+      },
+      {
+        "title": "レスポンス GR86 新型試乗（RZ 6MT 351万8000円）",
+        "url": "https://response.jp/article/2026/11/25/419435.html"
+      },
+      {
+        "title": "トヨタ 新型GR86を発売（2021年10月28日）",
+        "url": "https://global.toyota/jp/newsroom/toyota/36247773.html"
+      }
+    ],
+    "result": {
+      "summary": "86の2代目で、エンジンを2.4Lに大きくして力を増したモデル。今も新車で買える、手の届く後輪駆動のスポーツカーです。",
+      "highlights": [
+        "エンジンを2.4Lにして235馬力に",
+        "スバルBRZと兄弟の2代目",
+        "今も新車で買えるFRスポーツ"
+      ],
+      "specs": {
+        "grade": "RZ（6MT、2026年8月）",
+        "sales_period": "2021年10月〜（販売中）",
+        "engine": "FA24 水平対向4気筒DOHC",
+        "displacement": "2,387cc",
+        "power": "235馬力（7,000rpm）",
+        "torque": "25.5kgf·m（3,700rpm）",
+        "drive": "FR（後輪駆動）",
+        "transmission": "6MT",
+        "weight": "1,280kg",
+        "size": "全長4,265×全幅1,775×全高1,310mm",
+        "seats": "4人",
+        "price_new": "351万8,000円（2026年8月・RZ 6MT・税込）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "WLTCモード 11.9km/L"
+      },
+      "ratings": {
+        "speed": 55,
+        "economy": 36,
+        "ease": 48,
+        "practicality": 28,
+        "rarity": 25
+      },
+      "rating_reasons": {
+        "speed": "1,280kg÷235馬力＝約5.45kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より少し重いので55点。",
+        "economy": "WLTCモード11.9km/L。平均的な乗用車より悪く、ハイオク指定なので36点。",
+        "ease": "小さめの車体で見晴らしも良く、運転支援も付く。ATも選べるので48点。",
+        "practicality": "4人乗りだが後ろの席はかなり狭い。後席の狭いクーペの目安より少し下の28点。",
+        "rarity": "販売中の車で生産台数は分からない。街でときどき見かけるので25点。"
+      },
+      "on_sale_new": true,
+      "price_used": "約190万〜410万円",
+      "price_used_note": "カタログサイト（ガリバー）の2025年8月〜モデルRZの表示（189万〜411.6万円）。年式と走行距離で変わる。",
+      "uncertain": "重さはcarview!の記事では1,280kg、カタログサイトの2025年8月モデルでは1,270kgと書かれていた。生産台数は確かめられなかった。"
+    }
+  },
+  {
+    "maker": "トヨタ",
+    "name": "MR2",
+    "model_code": "SW20",
+    "sources": [
+      {
+        "title": "レスポンス MR2 2.0 GT 5MT（1989年10月〜1991年11月）",
+        "url": "https://response.jp/assistance/catalog/model/TO/S028/F002/M001/G001/"
+      },
+      {
+        "title": "トヨタ 中古車カタログ（toyota.jp） MR2（1989年10月）",
+        "url": "https://toyota.jp/ucar/catalog/brand-TOYOTA/car-MR2/198910/1002256/"
+      },
+      {
+        "title": "ガリバー 中古車カタログ SW20 GT（1991年12月〜）",
+        "url": "https://221616.com/catalog/toyota/mr2/198910_199908/1002281/"
+      }
+    ],
+    "result": {
+      "summary": "運転席のすぐ後ろにエンジンを置いた（ミッドシップ）2人乗りのスポーツカー。小さな「ミニ・スーパーカー」のような形で、GTは2Lターボで225馬力を出します。",
+      "highlights": [
+        "エンジンが座席の後ろにあるミッドシップ",
+        "GTは2Lターボの3S-GTEで225馬力",
+        "約10年作られ、改良で走りが成熟した"
+      ],
+      "specs": {
+        "grade": "GT（5MT、1989年10月）",
+        "sales_period": "1989年10月〜1999年10月",
+        "engine": "3S-GTE 直列4気筒DOHC ターボ",
+        "displacement": "1,998cc",
+        "power": "225馬力（6,000rpm）",
+        "torque": "31.0kgf·m（3,200rpm）",
+        "drive": "MR（ミッドシップ・後輪駆動）",
+        "transmission": "5MT",
+        "weight": "1,240kg",
+        "size": "全長4,170×全幅1,695×全高1,240mm",
+        "seats": "2人",
+        "price_new": "263.8万円（1989年10月・GT 5MT・税抜）",
+        "production": "不明",
+        "top_speed": "180km/h（リミッター）",
+        "zero_to_100": "不明",
+        "fuel_economy": "不明（参考：1991年12月以降のGT 5MTは、カタログサイトの100km当たり10.0Lから約10.0km/L）"
+      },
+      "ratings": {
+        "speed": 54,
+        "economy": 30,
+        "ease": 35,
+        "practicality": 10,
+        "rarity": 45
+      },
+      "rating_reasons": {
+        "speed": "1,240kg÷225馬力＝約5.51kg/馬力。高性能スポーツカーの目安（3.5〜5kg/馬力）より少し重いので54点。",
+        "economy": "登場時の公式燃費は確かめられなかった。後の年式のGTが約10.0km/Lなので、それを手がかりに30点。",
+        "ease": "5ナンバー幅で小さいが、ミッドシップは限界での動きが急で、後ろも見えにくい。35点。",
+        "practicality": "2人乗りで荷物も少ししか積めない。2人乗りの目安どおり10点。",
+        "rarity": "生産台数は分からない。約10年作られたが、状態の良い車は少ないので45点。"
+      },
+      "on_sale_new": false,
+      "price_used": "約100万〜400万円",
+      "price_used_note": "Claudeの知識（2025年ごろ）による大まかな目安で、2026年12月時点の相場は確かめていない。走行距離・修復歴・改造の有無で大きく変わり、無改造で状態の良いMT車ほど高い。",
+      "uncertain": "1993年10月以降（III型〜）のGTは245馬力に上がった。登場時の燃費と生産台数は確かめられなかった。新車価格は税抜の表記。"
+    }
+  }
+]
